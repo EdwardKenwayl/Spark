@@ -4,6 +4,7 @@
 
 #include <wx/dc.h>
 #include <wx/clntdata.h>
+#include <wx/settings.h>
 #include <algorithm>
 #include <cwctype>
 
@@ -38,6 +39,8 @@ std::wstring ui::NativeMarkdownLinkAt(wxWindow* owner, size_t item, int x, int y
 void NativeChatSurface::LayoutText(wxDC& dc, Row& row, const std::vector<markdown::MarkdownLine>& lines,
                                   int left, int width, int& top, bool muted) {
     for (const auto& line : lines) {
+        wchar_t separator = row.fragments.size() == row.selection_begin ? 0 : L'\n';
+        const size_t before = row.fragments.size();
         const int indent = std::min(width / 3, line.indent * FromDIP(18));
         int x = left + indent, line_height = FromDIP(24);
         const auto next = [&] { top += line_height; x = left + indent; line_height = FromDIP(24); };
@@ -65,29 +68,62 @@ void NativeChatSurface::LayoutText(wxDC& dc, Row& row, const std::vector<markdow
                 const wxString fragment = text.Mid(offset, length);
                 const wxSize extent = dc.GetTextExtent(fragment);
                 row.fragments.push_back({fragment, wxPoint(x, top), font, muted ? Muted() : Foreground()});
+                row.fragments.back().separator = separator;
+                separator = 0;
                 line_height = std::max(line_height, extent.y + FromDIP(5));
                 x += extent.x;
                 offset += length;
                 if (offset < text.length()) next();
             }
         }
+        if (row.fragments.size() == before)
+            row.fragments.push_back({{}, {x, top}, line.code ? mono_ : body_, Foreground(), false, false, separator});
         top += line_height;
     }
 }
 
 void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
-    const std::vector<markdown::MarkdownLine>& lines, int left, int width, int& top) {
+    const std::vector<markdown::MarkdownLine>& lines, int left, int width, int& top, wchar_t first_separator) {
     using Style = markdown::MarkdownStyle;
     const wxColour accent = dark_ ? wxColour(142, 151, 168) : wxColour(70, 78, 92);
-    for (const auto& line : lines) {
+    for (size_t index = 0; index < lines.size(); ++index) {
+        const auto& line = lines[index];
+        wchar_t separator = row.fragments.size() == row.selection_begin ? 0 : index == 0 ? first_separator : L'\n';
         const int line_left = left + std::clamp(line.indent * FromDIP(14), 0, std::max(0, width - 1));
         const int right = left + width;
+        if (!line.cells.empty()) {
+            const int count = static_cast<int>(line.cells.size());
+            const int inner_width = right - line_left;
+            const int padding = std::min(FromDIP(8), inner_width / count / 4);
+            int bottom = top + FromDIP(22);
+            for (int column = 0; column < count; ++column) {
+                const int cell_left = line_left + inner_width * column / count;
+                const int cell_right = line_left + inner_width * (column + 1) / count;
+                int cell_top = top + FromDIP(4);
+                const std::vector<markdown::MarkdownLine> cell{{line.cells[column]}};
+                LayoutMarkdown(dc, row, cell, cell_left + padding, std::max(1, cell_right - cell_left - 2 * padding),
+                               cell_top, column == 0 ? separator : L'\t');
+                bottom = std::max(bottom, cell_top);
+            }
+            bottom += FromDIP(4);
+            row.panels.push_back({wxRect(line_left, bottom - 1, inner_width, 1), PanelKind::GridLine});
+            for (int column = 1; column < count; ++column)
+                row.panels.push_back({wxRect(line_left + inner_width * column / count, top, 1, bottom - top),
+                                      PanelKind::GridLine});
+            top = bottom;
+            continue;
+        }
         if (line.rule) {
             row.panels.push_back({wxRect(line_left, top + FromDIP(5), right - line_left, 1), PanelKind::Rule});
             top += FromDIP(12);
             continue;
         }
-        if (line.runs.empty()) { top += FromDIP(8); continue; }
+        if (line.runs.empty()) {
+            if (row.selectable)
+                row.fragments.push_back({{}, {line_left, top}, body_, Foreground(), false, false, separator});
+            top += FromDIP(8);
+            continue;
+        }
         const int start = top;
         int x = line_left, height = FromDIP(18);
         const auto next = [&] { top += height + FromDIP(2); x = line_left; height = FromDIP(18); };
@@ -108,6 +144,8 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                 if (!line.code && run.style == Style::Code)
                     row.panels.push_back({wxRect(x - FromDIP(2), top, token_width + FromDIP(4), height), PanelKind::InlineCode});
                 row.fragments.push_back({token, wxPoint(x, top), font, ink});
+                row.fragments.back().separator = separator;
+                separator = 0;
                 if (!line.code && !run.destination.empty()) {
                     auto* links = MarkdownLinks(this);
                     if (!links) { links = new NativeMarkdownLinks; SetClientObject(links); }
@@ -124,7 +162,7 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                 const wxString token(run.text.substr(begin, end - begin));
                 const int token_width = dc.GetTextExtent(token).x;
                 if (!whitespace && x > line_left && x + token_width > right) next();
-                if (!whitespace || x != line_left) {
+                if (!whitespace || x != line_left || line.code) {
                     if (!whitespace && token_width > right - line_left && token.length() > 1) {
                         for (size_t i = 0; i < token.length(); ++i) {
                             const auto piece = token.Mid(i, 1);
@@ -148,9 +186,11 @@ void NativeChatSurface::PaintText(wxDC& dc, const Row& row) {
     const wxColour accent = dark_ ? wxColour(142, 151, 168) : wxColour(70, 78, 92);
     for (const auto& surface : row.panels) {
         const auto& rect = surface.bounds;
-        if (surface.kind == PanelKind::Rule) {
+        if (surface.kind == PanelKind::Rule || surface.kind == PanelKind::GridLine) {
             dc.SetPen(wxPen(dark_ ? wxColour(67, 68, 72) : wxColour(214, 216, 219)));
-            dc.DrawLine(rect.x, rect.y, rect.x + rect.width, rect.y);
+            if (rect.width == 1 && surface.kind == PanelKind::GridLine)
+                dc.DrawLine(rect.x, rect.y, rect.x, rect.y + rect.height);
+            else dc.DrawLine(rect.x, rect.y, rect.x + rect.width, rect.y);
             continue;
         }
         dc.SetPen(*wxTRANSPARENT_PEN);
@@ -161,10 +201,29 @@ void NativeChatSurface::PaintText(wxDC& dc, const Row& row) {
             dc.DrawLine(rect.x, rect.y + FromDIP(2), rect.x, rect.y + rect.height - FromDIP(2));
         }
     }
-    for (const auto& part : row.fragments) {
+    for (size_t index = 0; index < row.fragments.size(); ++index) {
+        const auto& part = row.fragments[index];
+        if (part.text.empty()) continue;
         dc.SetFont(part.font);
         dc.SetTextForeground(row.item == hovered_ && part.highlight ? Foreground() : part.color);
         dc.DrawText(part.text, part.origin);
+        if (row.selectable && row.item == selection_.item && index >= row.selection_begin) {
+            const auto [start, end] = selection_.Range(index - row.selection_begin, part.text.length());
+            if (end > start) {
+                const int left = dc.GetTextExtent(part.text.Left(start)).x;
+                const int right = dc.GetTextExtent(part.text.Left(end)).x;
+                if (right > left) {
+                    const wxRect selected(part.origin.x + left, part.origin.y, right - left,
+                                          dc.GetTextExtent(part.text).y);
+                    wxDCClipper clip(dc, selected);
+                    dc.SetPen(*wxTRANSPARENT_PEN);
+                    dc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT)));
+                    dc.DrawRectangle(selected);
+                    dc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT));
+                    dc.DrawText(part.text, part.origin);
+                }
+            }
+        }
         if (part.live) {
             const int sweep = static_cast<int>(MonotonicMillis() / 4 % static_cast<uint64_t>(std::max(1, row.bounds.width)));
             wxDCClipper clip(dc, row.bounds.x + sweep - 40, part.origin.y, 80, 26);

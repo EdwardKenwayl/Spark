@@ -1,4 +1,5 @@
 #include "gui/chat_view.h"
+#include "gui/chat_selection.h"
 
 #include "core/common.h"
 #include "gui/localization.h"
@@ -195,6 +196,7 @@ struct ItemLayout {
     RECT group_header{};
     RECT tool_header{};
     RECT tool_body{};
+    RECT tool_copy{};
     RECT copy{};
     RECT edit{};
     RECT time{};
@@ -822,9 +824,41 @@ int RunLineHeight(HDC device, HFONT font) {
     return std::max(DpiScale(14), static_cast<int>(metrics.tmHeight + metrics.tmExternalLeading));
 }
 
+struct SelectableRun {
+    RECT bounds;
+    HFONT font;
+    std::wstring text;
+    wchar_t separator;
+};
+
+struct SelectionPainter {
+    std::vector<SelectableRun>& runs;
+    const ui::ChatSelection* selection;
+    wchar_t separator = 0;
+
+    void Append(HDC dc, RECT rect, HFONT font, const std::wstring& text) {
+        if (selection) {
+            const auto [start, end] = selection->Range(runs.size(), text.size());
+            if (end > start) {
+                const auto left = rect.left;
+                rect.left = left + MeasureRunToken(dc, font, text.substr(0, start));
+                rect.right = left + MeasureRunToken(dc, font, text.substr(0, end));
+                if (rect.right > rect.left) {
+                    HBRUSH brush = CreateSolidBrush(GetSysColor(COLOR_HIGHLIGHT));
+                    FillRect(dc, &rect, brush);
+                    DeleteObject(brush);
+                }
+            }
+        }
+        runs.push_back({rect, font, text, separator});
+        separator = 0;
+    }
+};
+
 int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const RECT& bounds, const ChatFonts& fonts,
                      bool code_block, bool draw,
-                     std::vector<std::pair<RECT, std::wstring>>* link_regions = nullptr) {
+                     std::vector<std::pair<RECT, std::wstring>>* link_regions = nullptr,
+                     SelectionPainter* selection = nullptr) {
     if (runs.empty()) return DpiScale(8);
     int x = bounds.left;
     int y = bounds.top;
@@ -850,10 +884,22 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
                 FillRect(device, &background, brush);
                 DeleteObject(brush);
             }
+            const auto range = selection && selection->selection
+                ? selection->selection->Range(selection->runs.size(), token.size()) : std::pair<size_t, size_t>{};
+            if (selection) selection->Append(device, RECT{x, y, x + token_width, y + token_height}, font, token);
             previous_font = static_cast<HFONT>(SelectObject(device, font));
             SetTextColor(device, color);
             TextOutW(device, x, y, token.c_str(), static_cast<int>(token.size()));
             SelectObject(device, previous_font);
+            if (range.second > range.first) {
+                RECT highlight{x + MeasureRunToken(device, font, token.substr(0, range.first)), y,
+                               x + MeasureRunToken(device, font, token.substr(0, range.second)), y + token_height};
+                previous_font = static_cast<HFONT>(SelectObject(device, font));
+                SetTextColor(device, GetSysColor(COLOR_HIGHLIGHTTEXT));
+                ExtTextOutW(device, x, y, ETO_CLIPPED, &highlight, token.c_str(),
+                            static_cast<UINT>(token.size()), nullptr);
+                SelectObject(device, previous_font);
+            }
         }
         x += token_width;
         line_height = token_height;
@@ -871,7 +917,7 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
             const std::wstring token = run.text.substr(start, end - start);
             const int token_width = MeasureRunToken(device, font, token);
             if (!whitespace && x > bounds.left && x + token_width > right) new_line();
-            if (whitespace && x == bounds.left) {
+            if (whitespace && x == bounds.left && !code_block && start != 0) {
                 start = end;
                 continue;
             }
@@ -897,11 +943,47 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
     return y + line_height - bounds.top;
 }
 
+int RenderTableRow(HDC device, const MarkdownLine& line, RECT bounds, const ChatFonts& fonts,
+                   bool draw, std::vector<std::pair<RECT, std::wstring>>* links = nullptr,
+                   SelectionPainter* selection = nullptr) {
+    const int count = static_cast<int>(line.cells.size());
+    const int width = std::max(1L, bounds.right - bounds.left);
+    const int padding = std::min(DpiScale(8), width / count / 4);
+    const int top = bounds.top + DpiScale(4);
+    int height = DpiScale(18);
+    for (int index = 0; index < count; ++index) {
+        const int left = bounds.left + width * index / count;
+        const int right = bounds.left + width * (index + 1) / count;
+        RECT cell{left + padding, top, std::max(left + padding + 1, right - padding), bounds.bottom};
+        if (selection && index > 0) selection->separator = L'\t';
+        if (selection && line.cells[index].empty())
+            selection->Append(device, RECT{cell.left, cell.top, cell.left, cell.top}, fonts.text, {});
+        height = std::max(height, RenderStyledRuns(device, line.cells[index], cell, fonts, false, draw, links, selection));
+    }
+    height += DpiScale(8);
+    if (draw) {
+        HBRUSH brush = CreateSolidBrush(kToolBorder);
+        RECT edge{bounds.left, bounds.top + height - 1, bounds.right, bounds.top + height};
+        FillRect(device, &edge, brush);
+        for (int index = 1; index < count; ++index) {
+            const int left = bounds.left + width * index / count;
+            edge = RECT{left, bounds.top, left + 1, bounds.top + height};
+            FillRect(device, &edge, brush);
+        }
+        DeleteObject(brush);
+    }
+    return height;
+}
+
 int MeasureMarkdownLines(HDC device, const std::vector<MarkdownLine>& lines, int width, const ChatFonts& fonts) {
     int height = 0;
     for (const MarkdownLine& line : lines) {
         if (line.rule) {
             height += DpiScale(12);
+            continue;
+        }
+        if (!line.cells.empty()) {
+            height += RenderTableRow(device, line, RECT{0, 0, width, 0}, fonts, false);
             continue;
         }
         if (line.runs.empty()) {
@@ -911,6 +993,16 @@ int MeasureMarkdownLines(HDC device, const std::vector<MarkdownLine>& lines, int
         RECT bounds{0, 0, std::max(1, width - line.indent * DpiScale(14)), 0};
         height += RenderStyledRuns(device, line.runs, bounds, fonts, line.code, false);
         if (line.code) height += DpiScale(4);
+    }
+    return height;
+}
+
+int MeasurePlainLines(HDC device, const std::wstring& text, int width, const ChatFonts& fonts, bool code) {
+    int height = 0;
+    for (const auto& line : markdown::PlainTextLines(text, code)) {
+        height += line.runs.front().text.empty() ? DpiScale(18) :
+            RenderStyledRuns(device, line.runs, RECT{0, 0, width, 0}, fonts, code, false);
+        if (code) height += DpiScale(4);
     }
     return height;
 }
@@ -933,10 +1025,15 @@ int MeasureStreamingMarkdownHeight(HDC device, const markdown::StreamingMarkdown
 }
 
 void DrawMarkdownLines(HDC device, const std::vector<MarkdownLine>& lines, const RECT& bounds, const ChatFonts& fonts,
-                       int* y_position) {
+                       int* y_position, SelectionPainter* selection = nullptr, bool plain = false) {
     int y = *y_position;
     for (const MarkdownLine& line : lines) {
         const int left = bounds.left + line.indent * DpiScale(14);
+        if (selection) selection->separator = selection->runs.empty() ? 0 : L'\n';
+        if (!line.cells.empty()) {
+            y += RenderTableRow(device, line, RECT{left, y, bounds.right, bounds.bottom}, fonts, true, nullptr, selection);
+            continue;
+        }
         if (line.rule) {
             HPEN pen = CreatePen(PS_SOLID, 1, kToolBorder);
             HGDIOBJ previous = SelectObject(device, pen);
@@ -947,13 +1044,19 @@ void DrawMarkdownLines(HDC device, const std::vector<MarkdownLine>& lines, const
             y += DpiScale(12);
             continue;
         }
-        if (line.runs.empty()) {
+        if (line.runs.empty() || (line.runs.size() == 1 && line.runs.front().text.empty())) {
+            if (selection && !selection->runs.empty())
+                selection->Append(device, RECT{left, y, left, y}, fonts.text, {});
+            if (plain) {
+                y += DpiScale(18) + (line.code ? DpiScale(4) : 0);
+                continue;
+            }
             y += DpiScale(8);
             continue;
         }
         RECT line_bounds{left, y, bounds.right, bounds.bottom};
-        const int line_height = RenderStyledRuns(device, line.runs, line_bounds, fonts, line.code, false);
-        if (line.code) {
+        if (line.code && !plain) {
+            const int line_height = RenderStyledRuns(device, line.runs, line_bounds, fonts, true, false);
             RECT background{bounds.left, y - DpiScale(2), bounds.right, y + line_height + DpiScale(2)};
             HBRUSH brush = CreateSolidBrush(kToolPanel);
             FillRect(device, &background, brush);
@@ -965,27 +1068,28 @@ void DrawMarkdownLines(HDC device, const std::vector<MarkdownLine>& lines, const
             SelectObject(device, previous);
             DeleteObject(accent);
         }
-        RenderStyledRuns(device, line.runs, line_bounds, fonts, line.code, true);
+        const int line_height = RenderStyledRuns(device, line.runs, line_bounds, fonts, line.code, true, nullptr, selection);
         y += line_height + (line.code ? DpiScale(4) : 0);
     }
     *y_position = y;
 }
 
-void DrawMarkdown(HDC device, const std::wstring& source, const RECT& bounds, const ChatFonts& fonts) {
+void DrawMarkdown(HDC device, const std::wstring& source, const RECT& bounds, const ChatFonts& fonts,
+                  SelectionPainter* selection = nullptr) {
     const std::shared_ptr<const std::vector<MarkdownLine>> lines = markdown::ParseMarkdownCached(source);
     int y = bounds.top;
-    DrawMarkdownLines(device, *lines, bounds, fonts, &y);
+    DrawMarkdownLines(device, *lines, bounds, fonts, &y, selection);
 }
 
 void DrawStreamingMarkdown(HDC device, const markdown::StreamingMarkdown& stream, const RECT& bounds,
-                           const ChatFonts& fonts) {
+                           const ChatFonts& fonts, SelectionPainter* selection = nullptr) {
     int y = bounds.top;
     const std::vector<MarkdownLine>& stable = stream.StableLines();
-    DrawMarkdownLines(device, stable, bounds, fonts, &y);
+    DrawMarkdownLines(device, stable, bounds, fonts, &y, selection);
     if (!stream.TailSource().empty()) {
         if (!stable.empty()) y += DpiScale(8);
         const std::shared_ptr<const std::vector<MarkdownLine>> tail = stream.TailLines();
-        DrawMarkdownLines(device, *tail, bounds, fonts, &y);
+        DrawMarkdownLines(device, *tail, bounds, fonts, &y, selection);
     }
 }
 
@@ -996,6 +1100,11 @@ void CollectMarkdownLinkRegions(HDC device, const std::vector<MarkdownLine>& lin
     for (const MarkdownLine& line : lines) {
         if (line.rule) {
             y += DpiScale(12);
+            continue;
+        }
+        if (!line.cells.empty()) {
+            y += RenderTableRow(device, line, RECT{bounds.left + line.indent * DpiScale(14), y,
+                                bounds.right, bounds.bottom}, fonts, false, link_regions);
             continue;
         }
         if (line.runs.empty()) {
@@ -1305,9 +1414,10 @@ ItemLayout LayoutItem(HDC device, const std::vector<ChatItem>& items, const std:
         layout_images(content_right - bubble_max, bubble_max, top, true);
         const int text_width = std::max(80, bubble_max - kUserPaddingX * 2);
         const std::wstring text = Utf8ToWide(ui::UserMessageText(item.text));
-        const int text_height = std::max(20, MeasureTextHeight(device, fonts.text, text, text_width));
         const int measured_width = std::max(80, std::min(bubble_max, MeasureTextWidth(device, fonts.text, text) + 2));
         const int bubble_width = std::min(bubble_max, std::max(120, measured_width + kUserPaddingX * 2));
+        const int text_height = std::max(20, MeasurePlainLines(device, text,
+            std::min(text_width, bubble_width - kUserPaddingX * 2), fonts, false));
         const int bubble_height = text_height + kUserPaddingY * 2;
         layout.bubble = RECT{content_right - bubble_width, top, content_right, top + bubble_height};
         layout.text = RECT{layout.bubble.left + kUserPaddingX, layout.bubble.top + kUserPaddingY,
@@ -1402,11 +1512,17 @@ ItemLayout LayoutItem(HDC device, const std::vector<ChatItem>& items, const std:
         }
         if (item.expanded && !(LooksLikeImageTool(item.tool_name) && !item.image_paths.empty())) {
             const std::wstring details = ToolDetails(item);
-            const int details_width = std::max(120, width - indent - 28);
-            const int details_height = std::max(24, MeasureTextHeight(device, fonts.mono, details, details_width));
-            layout.tool_body = RECT{content_left + indent + 12, bottom + 3, content_left + width - 12,
-                                    bottom + 3 + details_height};
-            bottom = layout.tool_body.bottom + 8;
+            const int right = content_left + width - DpiScale(12);
+            const int left = content_left + indent + DpiScale(12);
+            if (!details.empty()) {
+                layout.tool_copy = RECT{right - DpiScale(20), bottom + DpiScale(3), right, bottom + DpiScale(23)};
+                const int body_right = std::max(left + 1, static_cast<int>(layout.tool_copy.left) - DpiScale(6));
+                const int details_height = std::max(DpiScale(24),
+                    MeasurePlainLines(device, details, body_right - left, fonts, true));
+                layout.tool_body = RECT{left, bottom + DpiScale(3), body_right,
+                                        bottom + DpiScale(3) + details_height};
+                bottom = layout.tool_body.bottom + DpiScale(8);
+            }
         }
         layout.message = RECT{content_left, top, content_left + width, bottom};
         layout.bottom = bottom + kToolGap;
@@ -1461,7 +1577,67 @@ struct ChatView::LayoutCache {
     std::vector<std::pair<size_t, int>> turns;
 };
 
-ChatView::ChatView() = default;
+struct ChatView::SelectionLayout {
+    std::map<size_t, std::vector<SelectableRun>> rows;
+    ui::ChatSelection selection;
+    POINT down{};
+    bool dragging = false, moved = false;
+};
+
+ChatView::ChatView() : selection_layout_(std::make_unique<SelectionLayout>()) {}
+
+void ChatView::SetEditingEnabled(bool enabled) {
+    if (editing_enabled_ == enabled) return;
+    editing_enabled_ = enabled;
+    hit_areas_dirty_ = true;
+    InvalidateRect(window_, nullptr, FALSE);
+}
+
+void ChatView::ResetSelection() {
+    auto& layout = *selection_layout_;
+    const bool repaint = layout.selection.HasText();
+    layout.dragging = layout.moved = false;
+    layout.selection = {};
+    if (GetCapture() == window_) ReleaseCapture();
+    if (repaint && window_) InvalidateRect(window_, nullptr, FALSE);
+}
+
+void ChatView::UpdateSelection(POINT point) {
+    auto& state = *selection_layout_;
+    const auto row = state.rows.find(state.selection.item);
+    if (row == state.rows.end()) return;
+    size_t nearest = 0;
+    std::pair<long, long> distance{LONG_MAX, LONG_MAX};
+    for (size_t index = 0; index < row->second.size(); ++index) {
+        const auto& run = row->second[index];
+        if (run.text.empty()) continue;
+        const auto& r = run.bounds;
+        const std::pair<long, long> gap{std::max({0L, r.top - point.y, point.y - r.bottom + 1}),
+                                       std::max({0L, r.left - point.x, point.x - r.right})};
+        if (gap < distance) {
+            distance = gap;
+            nearest = index;
+        }
+    }
+    if (distance.first == LONG_MAX) return;
+    const auto& run = row->second[nearest];
+    HDC dc = GetDC(window_);
+    if (!dc) return;
+    const auto offset = ui::ChatSelection::NearestOffset(run.text, point.x - run.bounds.left,
+        [&](size_t length) { return MeasureRunToken(dc, run.font, run.text.substr(0, length)); });
+    ReleaseDC(window_, dc);
+    state.selection.cursor = {nearest, offset};
+}
+
+std::wstring ChatView::SelectedText() const {
+    const auto& state = *selection_layout_;
+    const auto row = state.rows.find(state.selection.item);
+    if (row == state.rows.end()) return {};
+    return state.selection.Text(row->second.size(), [&](size_t index) {
+        const auto& run = row->second[index];
+        return std::pair<const std::wstring&, wchar_t>{run.text, run.separator};
+    });
+}
 
 ChatView::~ChatView() {
     CancelRestore();
@@ -1780,6 +1956,8 @@ void ChatView::PreserveHistoryAnchor(const std::string& text, uint64_t timestamp
 }
 
 void ChatView::Clear() {
+    ResetSelection();
+    selection_layout_->rows.clear();
     CloseHistory();
     if (history_browser_) history_browser_->Reset();
     first_turn_ = 0;
@@ -2682,7 +2860,7 @@ std::vector<ChatView::HitArea> ChatView::CalculateHitAreas(HDC device) {
     if (loading_) return areas;
     RECT client{};
     GetClientRect(window_, &client);
-    const size_t last_user = history_owner_ ? kNoChatItem : LastUserIndex();
+    const size_t last_user = history_owner_ || !editing_enabled_ || !edit_item_ ? kNoChatItem : LastUserIndex();
     const ChatFonts fonts{text_font_, bold_font_, italic_font_, bold_italic_font_, mono_font_, heading_font_};
     EnsureItemHeights(device);
     const std::vector<GroupInfo>& groups = EnsureGroups().groups;
@@ -2744,6 +2922,8 @@ std::vector<ChatView::HitArea> ChatView::CalculateHitAreas(HDC device) {
                     }
                 }
                 areas.push_back(HitArea{HitArea::Type::ToolHeader, index, layout.tool_header});
+                if (!IsRectEmpty(&layout.tool_copy))
+                    areas.push_back(HitArea{HitArea::Type::CopyTool, index, layout.tool_copy});
             } else if (items_[index].kind == ChatItemKind::User) {
                 areas.push_back(HitArea{HitArea::Type::Copy, index, layout.copy});
                 if (index == last_user) areas.push_back(HitArea{HitArea::Type::Edit, index, layout.edit});
@@ -3036,7 +3216,8 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                 if (!printing) EndPaint(window_, &paint);
                 return 0;
             }
-            const size_t last_user = history_owner_ ? kNoChatItem : LastUserIndex();
+            const size_t last_user = history_owner_ || !editing_enabled_ || !edit_item_ ? kNoChatItem : LastUserIndex();
+            selection_layout_->rows.clear();
             const ChatFonts fonts{text_font_, bold_font_, italic_font_, bold_italic_font_, mono_font_, heading_font_};
             EnsureItemHeights(buffer);
             const std::vector<GroupInfo>& groups = EnsureGroups().groups;
@@ -3064,6 +3245,10 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                     item.kind == ChatItemKind::Assistant ? item_text_heights_[index] : -1;
                 const ItemLayout layout = LayoutItem(buffer, items_, groups, streaming_markdown_, index, last_user, y,
                                                      client.right - client.left, fonts, time_font_, known_text_height);
+                auto selectable = [&]() {
+                    const auto& selected = selection_layout_->selection;
+                    return SelectionPainter{selection_layout_->rows[index], selected.item == index ? &selected : nullptr};
+                };
 
                 for (const auto& image : layout.images) {
                     if (image.first.bottom < 0 || image.first.top > client.bottom) continue;
@@ -3082,7 +3267,10 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                         SelectObject(buffer, font);
                     }
                     DrawRoundPanel(buffer, layout.bubble, kUserBubble, kUserBubble, 12);
-                    DrawWrappedText(buffer, text_font_, Utf8ToWide(ui::UserMessageText(item.text)), layout.text, kText);
+                    auto selection = selectable();
+                    int text_y = layout.text.top;
+                    DrawMarkdownLines(buffer, markdown::PlainTextLines(Utf8ToWide(ui::UserMessageText(item.text))),
+                                      layout.text, fonts, &text_y, &selection, true);
                 } else if (item.kind == ChatItemKind::UsageStats) {
                     DrawRoundPanel(buffer, layout.bubble, kBackground, kSuccess, 8);
                     DrawWrappedText(buffer, text_font_, FormatUsageStats(item), layout.text, kMuted);
@@ -3215,9 +3403,17 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                                           layout.tool_header.right - Scale(6),
                                           layout.tool_header.bottom};
                         DrawChevron(buffer, chevron_rect, item.expanded, hovered ? kText : kMuted);
-                        if (item.expanded) {
-                            DrawWrappedText(buffer, mono_font_, ToolDetails(item), layout.tool_body,
-                                            item.success ? kMuted : kError);
+                        if (!IsRectEmpty(&layout.tool_body)) {
+                            auto selection = selectable();
+                            int text_y = layout.tool_body.top;
+                            DrawMarkdownLines(buffer, markdown::PlainTextLines(ToolDetails(item), true),
+                                              layout.tool_body, fonts, &text_y, &selection, true);
+                            DrawCopyIcon(buffer, layout.tool_copy, hover_type_ == HitArea::Type::CopyTool &&
+                                         hovered ? kText : kMuted);
+                            if (hover_type_ == HitArea::Type::CopyTool && hovered) {
+                                toolbar_tooltip = i18n::Text(L"Copy output");
+                                toolbar_anchor = layout.tool_copy;
+                            }
                         }
                     }
                 } else if (item.kind == ChatItemKind::Reasoning) {
@@ -3246,10 +3442,11 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                     SelectObject(buffer, previous);
                 } else {
                     if (item.kind == ChatItemKind::Assistant) {
+                        auto selection = selectable();
                         if (index < streaming_markdown_.size()) {
-                            DrawStreamingMarkdown(buffer, streaming_markdown_[index], layout.text, fonts);
+                            DrawStreamingMarkdown(buffer, streaming_markdown_[index], layout.text, fonts, &selection);
                         } else {
-                            DrawMarkdown(buffer, Utf8ToWide(item.text), layout.text, fonts);
+                            DrawMarkdown(buffer, Utf8ToWide(item.text), layout.text, fonts, &selection);
                         }
                     } else if (item.kind == ChatItemKind::Quota) {
                         DrawWrappedText(buffer, text_font_, Utf8ToWide(item.text), layout.text, kWarning);
@@ -3349,6 +3546,17 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         case WM_MOUSEMOVE: {
             if (loading_) return 0;
+            auto& state = *selection_layout_;
+            if (state.dragging) {
+                const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+                if (state.moved || std::abs(state.down.x - point.x) >= Scale(3) ||
+                    std::abs(state.down.y - point.y) >= Scale(3)) {
+                    state.moved = true;
+                    UpdateSelection(point);
+                    InvalidateRect(window_, nullptr, FALSE);
+                }
+                return 0;
+            }
             if (!tracking_mouse_) {
                 TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window_, 0};
                 TrackMouseEvent(&tracking);
@@ -3370,15 +3578,46 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                                      area.type == HitArea::Type::ToolHeader || area.type == HitArea::Type::ToolGroup ||
                                      area.type == HitArea::Type::Link || area.type == HitArea::Type::Image ||
                                      area.type == HitArea::Type::Copy ||
+                                     area.type == HitArea::Type::CopyTool ||
                                      area.type == HitArea::Type::Edit ||
                                      area.type == HitArea::Type::Rail || area.type == HitArea::Type::EarlierHistory;
-            SetCursor(LoadCursorW(nullptr, interactive ? IDC_HAND : IDC_ARROW));
+            const auto it = selection_layout_->rows.find(area.item);
+            const bool over_text = it != selection_layout_->rows.end() &&
+                std::any_of(it->second.begin(), it->second.end(), [&](const auto& run) { return PtInRect(&run.bounds, point); });
+            SetCursor(LoadCursorW(nullptr, interactive ? IDC_HAND : over_text ? IDC_IBEAM : IDC_ARROW));
             return TRUE;
         }
-        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDOWN: {
             SetFocus(window_);
+            ResetSelection();
+            UpdateWindow(window_);
+            const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            const auto area = HitTest(point);
+            const auto row = selection_layout_->rows.find(area.item);
+            if (row != selection_layout_->rows.end() &&
+                std::any_of(row->second.begin(), row->second.end(), [&](const auto& run) { return PtInRect(&run.bounds, point); })) {
+                auto& state = *selection_layout_;
+                state.selection.item = area.item;
+                UpdateSelection(point);
+                state.selection.anchor = state.selection.cursor;
+                state.down = point;
+                state.dragging = true;
+                SetCapture(window_);
+            }
+            return 0;
+        }
+        case WM_CAPTURECHANGED:
+            selection_layout_->dragging = false;
             return 0;
         case WM_LBUTTONUP: {
+            auto& state = *selection_layout_;
+            if (state.dragging) {
+                const bool moved = state.moved;
+                if (moved) UpdateSelection(POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+                state.dragging = false;
+                if (GetCapture() == window_) ReleaseCapture();
+                if (moved) { InvalidateRect(window_, nullptr, FALSE); return 0; }
+            }
             const HitArea area = HitTest(POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
             if (area.type == HitArea::Type::EarlierHistory ||
                 (area.type == HitArea::Type::Rail && area.item == static_cast<size_t>(-1))) {
@@ -3405,12 +3644,30 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                     OpenMarkdownLink(window_, {MarkdownLinkKind::File, area.destination});
             }
             else if (area.type == HitArea::Type::Copy && copy_item_) copy_item_(area.item);
-            else if (area.type == HitArea::Type::Edit && edit_item_) edit_item_(area.item);
+            else if (area.type == HitArea::Type::CopyTool && area.item < items_.size()) {
+                const auto& item = items_[area.item];
+                CopyTextToClipboard(window_, item.result.empty() ? ToolDetails(item) : Utf8ToWide(item.result));
+            }
+            else if (area.type == HitArea::Type::Edit && editing_enabled_ && edit_item_) edit_item_(area.item);
             return 0;
         }
         case WM_RBUTTONUP: {
             const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
             const HitArea area = HitTest(point);
+            if (area.item == selection_layout_->selection.item) {
+                const auto selected = SelectedText();
+                if (!selected.empty()) {
+                    HMENU menu = CreatePopupMenu();
+                    AppendMenuW(menu, MF_STRING, 1, i18n::Text(L"Copy"));
+                    POINT screen = point;
+                    ClientToScreen(window_, &screen);
+                    const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                                        screen.x, screen.y, 0, window_, nullptr);
+                    DestroyMenu(menu);
+                    if (command == 1) CopyTextToClipboard(window_, selected);
+                    return 0;
+                }
+            }
             if (area.type == HitArea::Type::Link || area.type == HitArea::Type::Image) {
                 ShowMarkdownLinkMenu(window_, area.destination, link_base_directory_, point);
             }
@@ -3461,6 +3718,11 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         case WM_KEYDOWN: {
             if (loading_) return 0;
+            if (wparam == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                const auto selected = SelectedText();
+                if (!selected.empty()) CopyTextToClipboard(window_, selected);
+                return 0;
+            }
             if (history_owner_ && wparam == VK_END) {
                 auto* owner = history_owner_;
                 owner->JumpToLatest();

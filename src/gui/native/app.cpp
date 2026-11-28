@@ -350,6 +350,7 @@ void NativeFrame::UpdateControls() {
 }
 
 void NativeFrame::UpdateComposerControls(bool running) {
+    if (chat_) chat_->SetEditingEnabled(!running && loading_path_.empty());
     const bool empty = composer_->IsEmpty();
     const auto* view = Active();
     const bool paused = view && view->journal.State().metadata.contains("paused_turn");

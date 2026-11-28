@@ -2,6 +2,7 @@
 
 #include "gui/transcript.h"
 #include "gui/history_browser.h"
+#include "gui/chat_selection.h"
 #include "gui/native/thumbnail_cache.h"
 #include "render/markdown.h"
 
@@ -18,6 +19,7 @@ public:
     explicit NativeChatSurface(wxWindow* parent);
     void SetTranscript(Transcript* transcript, bool reset_scroll = false);
     void SetDark(bool dark);
+    void SetEditingEnabled(bool enabled);
     void RefreshLocalization();
     void SetEmptyTitle(const wxString& title);
     void SetLoading(uint64_t started);
@@ -39,7 +41,7 @@ public:
 
 private:
     friend struct NativeGuiTestAccess;
-    enum class Action { None, Turn, Tool, Group, Copy, Edit, Rail, Earlier, Image };
+    enum class Action { None, Turn, Tool, Group, Copy, CopyTool, Edit, Rail, Earlier, Image };
     struct Hit { size_t item = kNoChatItem; Action action = Action::None; size_t image = kNoChatItem; };
     struct RailDash { size_t item; int content_top, content_end, y; };
     struct Fragment {
@@ -48,12 +50,15 @@ private:
         wxFont font;
         wxColour color;
         bool live = false, highlight = false;
+        wchar_t separator = 0;
     };
-    enum class PanelKind { Code, InlineCode, Rule };
+    enum class PanelKind { Code, InlineCode, Rule, GridLine };
     struct MarkdownPanel { wxRect bounds; PanelKind kind; };
     struct Row {
         size_t item = 0;
-        wxRect bounds, message, bubble, header, group_header, copy, edit, time;
+        wxRect bounds, message, bubble, header, group_header, copy, edit, time, tool_copy;
+        size_t selection_begin = 0;
+        bool selectable = false;
         wxRect separator;
         wxString timestamp, timeline;
         std::vector<wxRect> images;
@@ -73,6 +78,8 @@ private:
     void Click(wxMouseEvent&);
     void Context(wxContextMenuEvent&);
     void Copy(size_t index);
+    bool UpdateSelection(const wxPoint& client_point, bool begin);
+    std::wstring SelectedText() const;
     Hit HitAt(const wxPoint& client_point) const;
     void ScrollBy(int pixels);
     void BrowseTurn(size_t turn);
@@ -86,7 +93,7 @@ private:
     void LayoutText(wxDC& dc, Row& row, const std::vector<markdown::MarkdownLine>& lines,
                     int left, int width, int& top, bool muted);
     void LayoutMarkdown(wxDC& dc, Row& row, const std::vector<markdown::MarkdownLine>& lines,
-                        int left, int width, int& top);
+                        int left, int width, int& top, wchar_t first_separator = L'\n');
     void PaintText(wxDC& dc, const Row& row);
     wxString ActivityText() const;
     wxColour Foreground() const;
@@ -95,6 +102,9 @@ private:
     Transcript* live_transcript_ = nullptr;
     std::unique_ptr<HistoryBrowser> history_browser_;
     bool dark_ = true, dirty_ = true, follow_ = true;
+    bool editing_enabled_ = true, selecting_ = false, selection_dragged_ = false;
+    ui::ChatSelection selection_;
+    wxPoint selection_down_;
     uint64_t loading_ = 0;
     uint64_t elapsed_frame_ = 0;
     uint64_t generation_ = 0;

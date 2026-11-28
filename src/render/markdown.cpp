@@ -46,7 +46,6 @@ struct RenderState {
     bool in_code = false;
     bool in_table = false;
     bool in_table_cell = false;
-    bool first_table_cell = true;
     bool limit_reached = false;
 };
 
@@ -151,24 +150,25 @@ void StartLine(RenderState& state, bool code_line = false) {
 
 void FinishLine(RenderState& state) {
     if (!state.line_open) return;
-    if (!state.current.runs.empty() || state.current.rule) PushLine(state, std::move(state.current));
+    if (!state.current.runs.empty() || state.current.rule || !state.current.cells.empty())
+        PushLine(state, std::move(state.current));
     state.current = {};
     state.line_open = false;
 }
 
 void AddSpacer(RenderState& state) {
     FinishLine(state);
-    if (state.lines.empty() || !state.lines.back().runs.empty()) PushLine(state, {});
+    if (state.lines.empty() || !state.lines.back().runs.empty() || !state.lines.back().cells.empty())
+        PushLine(state, {});
 }
 
 void AppendText(RenderState& state, const std::wstring& text, MarkdownStyle style) {
     if (text.empty() || state.limit_reached) return;
-    if (state.in_table_cell) {
-        if (!state.line_open) StartLine(state);
-    } else if (!state.line_open) {
-        StartLine(state);
-    }
-    AppendRun(state.current.runs, text, style, state.style.destination);
+    if (!state.line_open) StartLine(state);
+    auto& runs = state.in_table_cell ? state.current.cells.back() : state.current.runs;
+    if (state.in_table_cell && state.current.table_header && style == MarkdownStyle::Body)
+        style = MarkdownStyle::Bold;
+    AppendRun(runs, text, style, state.style.destination);
 }
 
 void AppendCodeText(RenderState& state, const std::wstring& text) {
@@ -311,15 +311,14 @@ int EnterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) {
         case MD_BLOCK_TR:
             if (state.in_table) {
                 FinishLine(state);
-                state.first_table_cell = true;
                 StartLine(state);
             }
             break;
         case MD_BLOCK_TH:
         case MD_BLOCK_TD:
             if (state.in_table) {
-                if (!state.first_table_cell) AppendRun(state.current.runs, L"   ", MarkdownStyle::Muted);
-                state.first_table_cell = false;
+                state.current.cells.emplace_back();
+                state.current.table_header = type == MD_BLOCK_TH;
                 state.in_table_cell = true;
             }
             break;
@@ -459,6 +458,10 @@ int TextCallback(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* user
             AppendText(state, L"\uFFFD", ToStyle(state.style));
             break;
         case MD_TEXT_BR:
+            if (state.in_table_cell) {
+                AppendText(state, L" ", ToStyle(state.style));
+                break;
+            }
             FinishLine(state);
             StartLine(state);
             break;
@@ -469,7 +472,8 @@ int TextCallback(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* user
             AppendText(state, DecodeEntity(value), ToStyle(state.style));
             break;
         case MD_TEXT_CODE:
-            AppendCodeText(state, value);
+            if (state.in_code) AppendCodeText(state, value);
+            else AppendText(state, value, MarkdownStyle::Code);
             break;
         case MD_TEXT_HTML:
             AppendText(state, value, MarkdownStyle::Muted);
@@ -796,6 +800,22 @@ std::vector<MarkdownLine> FallbackParse(const std::wstring& source) {
 
 }  // namespace
 
+std::vector<MarkdownLine> PlainTextLines(std::wstring_view source, bool code) {
+    std::vector<MarkdownLine> lines;
+    for (size_t start = 0; start <= source.size();) {
+        const size_t end = source.find(L'\n', start);
+        auto text = source.substr(start, end == std::wstring_view::npos ? end : end - start);
+        if (!text.empty() && text.back() == L'\r') text.remove_suffix(1);
+        MarkdownLine line;
+        line.code = code;
+        line.runs.push_back({std::wstring(text), code ? MarkdownStyle::Code : MarkdownStyle::Body, {}});
+        lines.push_back(std::move(line));
+        if (end == std::wstring_view::npos) break;
+        start = end + 1;
+    }
+    return lines;
+}
+
 std::vector<MarkdownLine> ParseMarkdown(const std::wstring& source) {
     if (source.empty()) return {};
     std::wstring sanitized = Utf8ToWide(SanitizeDisplayText(WideToUtf8(source)));
@@ -829,7 +849,8 @@ std::vector<MarkdownLine> ParseMarkdown(const std::wstring& source) {
     const int parsed = md_parse(utf8.data(), static_cast<MD_SIZE>(utf8.size()), &parser, &state);
 #endif
     FinishLine(state);
-    while (!state.lines.empty() && state.lines.back().runs.empty() && !state.lines.back().rule) state.lines.pop_back();
+    while (!state.lines.empty() && state.lines.back().runs.empty() && state.lines.back().cells.empty() &&
+           !state.lines.back().rule) state.lines.pop_back();
     if (parsed != 0 && state.lines.empty()) return FallbackParse(prepared);
     if (state.limit_reached) {
         MarkdownLine notice;

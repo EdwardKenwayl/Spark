@@ -1,4 +1,28 @@
 {
+  "Copy": {
+    "zh-CN": "复制",
+    "en-US": "Copy",
+    "zh-TW": "複製",
+    "ja-JP": "コピー",
+    "ko-KR": "복사",
+    "de-DE": "Kopieren",
+    "fr-FR": "Copier",
+    "es-ES": "Copiar",
+    "pt-BR": "Copiar",
+    "ru-RU": "Копировать"
+  },
+  "Copy output": {
+    "zh-CN": "复制输出",
+    "en-US": "Copy output",
+    "zh-TW": "複製輸出",
+    "ja-JP": "出力をコピー",
+    "ko-KR": "출력 복사",
+    "de-DE": "Ausgabe kopieren",
+    "fr-FR": "Copier la sortie",
+    "es-ES": "Copiar salida",
+    "pt-BR": "Copiar saída",
+    "ru-RU": "Копировать вывод"
+  },
   "Copy message": {
     "zh-CN": "复制消息",
     "en-US": "Copy message",

@@ -1,4 +1,5 @@
 #include "render/markdown.h"
+#include "gui/chat_selection.h"
 #include "gui/chat_ui_helpers.h"
 
 #include <algorithm>
@@ -36,6 +37,11 @@ bool HasTextPart(const std::vector<spark::markdown::MarkdownLine>& lines, const 
             code = code || run.style == spark::markdown::MarkdownStyle::Code;
         }
         if (combined.find(text) != std::wstring::npos || (code && text == L"code")) return true;
+        for (const auto& cell : line.cells) {
+            combined.clear();
+            for (const auto& run : cell) combined += run.text;
+            if (combined.find(text) != std::wstring::npos) return true;
+        }
     }
     return false;
 }
@@ -43,7 +49,7 @@ bool HasTextPart(const std::vector<spark::markdown::MarkdownLine>& lines, const 
 int EmptyLineCount(const std::vector<spark::markdown::MarkdownLine>& lines) {
     int count = 0;
     for (const auto& line : lines) {
-        if (line.runs.empty() && !line.rule) ++count;
+        if (line.runs.empty() && line.cells.empty() && !line.rule) ++count;
     }
     return count;
 }
@@ -52,12 +58,14 @@ bool SameRendering(const std::vector<spark::markdown::MarkdownLine>& left,
                    const std::vector<spark::markdown::MarkdownLine>& right) {
     return left.size() == right.size() &&
            std::equal(left.begin(), left.end(), right.begin(), [](const auto& first, const auto& second) {
+               const auto same_runs = [](const auto& a, const auto& b) {
+                   return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+                       return x.text == y.text && x.style == y.style && x.destination == y.destination;
+                   });
+               };
                return first.code == second.code && first.rule == second.rule && first.indent == second.indent &&
-                      first.runs.size() == second.runs.size() &&
-                      std::equal(first.runs.begin(), first.runs.end(), second.runs.begin(),
-                                 [](const auto& a, const auto& b) {
-                                     return a.text == b.text && a.style == b.style && a.destination == b.destination;
-                                 });
+                      first.table_header == second.table_header && same_runs(first.runs, second.runs) &&
+                      std::equal(first.cells.begin(), first.cells.end(), second.cells.begin(), second.cells.end(), same_runs);
            });
 }
 
@@ -68,6 +76,14 @@ int main() {
     using spark::markdown::MarkdownStyle;
 
     using namespace spark::ui;
+    {
+        ChatSelection selected{0, {3, 2}, {0, 1}};
+        const std::pair<std::wstring, wchar_t> fragments[] = {
+            {L"one ", 0}, {L"two", 0}, {L"", L'\n'}, {L"three", L'\n'},
+        };
+        Check(selected.Text(4, [&](size_t index) { return fragments[index]; }) == L"ne two\n\nth",
+              "reverse selection preserves authored line breaks and ignores visual wrapping");
+    }
     const std::string original = u8"[附件引用]\n- C:\\work\\photo.png\n- /tmp/notes.md\n\n保留正文\nsecond line";
     std::string source = original;
     Check(UserMessageText(source) == u8"保留正文\nsecond line" && source == original,
@@ -204,15 +220,25 @@ int main() {
     const auto unicode_table = spark::markdown::ParseMarkdown(
         L"| \u6807\u9898 | \U0001F680 |\n| --- | --- |\n| &#128640; | \u4E16\u754C |");
     const std::vector<MarkdownLine> table_expected = {
-        {{{L"\u6807\u9898", MarkdownStyle::Body},
-          {L"   ", MarkdownStyle::Muted},
-          {L"\U0001F680", MarkdownStyle::Body}}},
-        {{{L"\U0001F680", MarkdownStyle::Body},
-          {L"   ", MarkdownStyle::Muted},
-          {L"\u4E16\u754C", MarkdownStyle::Body}}},
+        {{}, false, false, 0, {{{L"\u6807\u9898", MarkdownStyle::Bold}},
+                             {{L"\U0001F680", MarkdownStyle::Bold}}}, true},
+        {{}, false, false, 0, {{{L"\U0001F680", MarkdownStyle::Body}},
+                             {{L"\u4E16\u754C", MarkdownStyle::Body}}}},
     };
     Check(SameRendering(unicode_table, table_expected),
           "Unicode table cells and numeric entities preserve row and cell boundaries");
+    spark::markdown::StreamingMarkdown streamed_table;
+    streamed_table.Append("| Heading | Link |\n");
+    Check(HasTextPart(*streamed_table.TailLines(), L"Heading"), "table candidate remains readable before delimiter arrives");
+    streamed_table.Append("| --- | --- |\n| `value` | [site](https://example.org) |\n");
+    const auto live_rows = streamed_table.TailLines();
+    const auto final_rows = spark::markdown::ParseMarkdown(
+        L"| Heading | Link |\n| --- | --- |\n| `value` | [site](https://example.org) |\n");
+    Check(SameRendering(*live_rows, final_rows), "live table columns, links and final rendering agree");
+    Check(final_rows.size() == 2 && final_rows[1].runs.empty() && final_rows[1].cells.size() == 2 &&
+              final_rows[1].cells[0].size() == 1 && final_rows[1].cells[0][0].text == L"value" &&
+              final_rows[1].cells[0][0].style == MarkdownStyle::Code,
+          "inline code stays in its table cell");
 
     const auto fenced_table = spark::markdown::ParseMarkdown(
         L"```markdown\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```");

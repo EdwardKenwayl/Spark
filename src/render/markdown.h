@@ -31,10 +31,13 @@ struct MarkdownLine {
     bool code = false;
     bool rule = false;
     int indent = 0;
+    std::vector<std::vector<MarkdownRun>> cells;
+    bool table_header = false;
 };
 
 std::vector<MarkdownLine> ParseMarkdown(const std::wstring& source);
 std::shared_ptr<const std::vector<MarkdownLine>> ParseMarkdownCached(const std::wstring& source);
+std::vector<MarkdownLine> PlainTextLines(std::wstring_view source, bool code = false);
 
 // Incrementally renders a growing Markdown message. Completed top-level blocks
 // are parsed once and retained; only the current uncommitted block is reparsed.

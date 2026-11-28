@@ -29,6 +29,7 @@ public:
     void RefreshLocalization();
     void SetLinkBaseDirectory(const std::string& directory);
     void SetActivityFrame(int frame);
+    void SetEditingEnabled(bool enabled);
     void SetActivityState(bool active, const std::wstring& label, uint64_t start_tick_ms = 0);
 
     void SetActions(Action toggle_tool, Action copy_item, Action edit_item);
@@ -101,6 +102,7 @@ private:
             Link,
             Image,
             Copy,
+            CopyTool,
             Edit,
             Rail,
             EarlierHistory,
@@ -152,6 +154,9 @@ private:
     HDC EnsureBackBuffer(HDC target, int width, int height);
     void ReleaseBackBuffer();
     int Scale(int pixels) const;
+    void ResetSelection();
+    void UpdateSelection(POINT point);
+    std::wstring SelectedText() const;
 
     HWND window_ = nullptr;
     HFONT text_font_ = nullptr;
@@ -169,6 +174,9 @@ private:
     Action toggle_group_;
     Action copy_item_;
     Action edit_item_;
+    bool editing_enabled_ = true;
+    struct SelectionLayout;
+    std::unique_ptr<SelectionLayout> selection_layout_;
     std::function<void()> load_earlier_;
     std::function<void(bool)> update_jump_visibility_;
     bool earlier_history_ = false;

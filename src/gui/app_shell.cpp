@@ -3762,24 +3762,6 @@ void AppWindow::StartTurn() {
             event->image_paths = std::move(image_paths);
             if (!PostMessageW(window_, kUiEventMessage, 0, reinterpret_cast<LPARAM>(event))) delete event;
         };
-        std::string pending_text;
-        std::string pending_reasoning;
-        ULONGLONG last_text_post = spark::MonotonicMillis();
-        ULONGLONG last_reasoning_post = spark::MonotonicMillis();
-        const auto flush_text = [&]() {
-            if (pending_text.empty()) return;
-            std::string delta;
-            delta.swap(pending_text);
-            post_event(EventKind::TextDelta, std::move(delta));
-            last_text_post = spark::MonotonicMillis();
-        };
-        const auto flush_reasoning = [&]() {
-            if (pending_reasoning.empty()) return;
-            std::string delta;
-            delta.swap(pending_reasoning);
-            post_event(EventKind::ReasoningDelta, std::move(delta));
-            last_reasoning_post = spark::MonotonicMillis();
-        };
         try {
             runtime->journal.Append("session.permission", {{"mode", runtime->permission_mode}});
             McpManager* turn_mcp = nullptr;
@@ -3804,35 +3786,23 @@ void AppWindow::StartTurn() {
             callbacks.on_provider_interrupted = [&] { provider_interrupted = true; };
             callbacks.on_status = [&](const std::string& status) { post_event(EventKind::Status, status); };
             callbacks.on_phase = [&](AgentPhase phase, const std::string& detail) {
-                flush_reasoning();
-                flush_text();
                 post_event(EventKind::Phase, detail, {}, {}, false, phase);
             };
             callbacks.on_user_message_appended = [&]() { post_event(EventKind::UserMessageAppended); };
             callbacks.on_text_delta = [&](const std::string& delta) {
-                flush_reasoning();
-                pending_text += delta;
-                // Codex streams each SSE chunk straight into its render queue and lets the
-                // frame tick decide what is visible. Keep the same shape here: coalesce only
-                // big or rate-limited batches so the UI always holds near-current text.
-                if (pending_text.size() >= 2048 || spark::MonotonicMillis() - last_text_post >= 25) flush_text();
+                // The chat view coalesces layout on its render timer. Do not wait
+                // for another network chunk to publish the current one.
+                if (!delta.empty()) post_event(EventKind::TextDelta, delta);
             };
             callbacks.on_reasoning_delta = [&](const std::string& delta) {
-                pending_reasoning += delta;
-                if (pending_reasoning.size() >= 2048 || spark::MonotonicMillis() - last_reasoning_post >= 25) {
-                    flush_reasoning();
-                }
+                if (!delta.empty()) post_event(EventKind::ReasoningDelta, delta);
             };
             callbacks.on_tool_start = [&](const std::string& call_id, const std::string& name,
                                           const std::string& arguments) {
-                flush_reasoning();
-                flush_text();
                 post_event(EventKind::ToolStart, call_id, name, arguments);
             };
             callbacks.on_tool_finish = [&](const std::string& call_id, const std::string& name, bool success,
                                            const std::string& output, const std::vector<std::string>& image_paths) {
-                flush_reasoning();
-                flush_text();
                 post_event(EventKind::ToolFinish, call_id, name, output, success, AgentPhase::RunningTool, image_paths);
             };
             callbacks.on_model_usage = [runtime](int input_tokens, int output_tokens, int cached_input_tokens) {
@@ -3860,8 +3830,6 @@ void AppWindow::StartTurn() {
                            trigger != "manual");
             };
             callbacks.on_error = [&](const std::string& error) {
-                flush_reasoning();
-                flush_text();
                 post_event(EventKind::Error, error);
             };
             const auto result = agent.RunTurn(turn_text,
@@ -3870,8 +3838,6 @@ void AppWindow::StartTurn() {
                                               },
                                                callbacks, &runtime->cancellation, runtime->resume_turn,
                                                turn_image_paths);
-            flush_reasoning();
-            flush_text();
             const bool cancelled = runtime->cancellation.IsCancelled();
             const bool paused = cancelled ? runtime->interrupt_requested.load() :
                 runtime->timed_turn && provider_interrupted;
@@ -3898,16 +3864,12 @@ void AppWindow::StartTurn() {
                        paused ? std::string("paused") : cancelled ? std::string("cancelled") : std::string{}, {}, {},
                        success);
         } catch (const std::exception& exception) {
-            flush_reasoning();
-            flush_text();
             runtime->cancelled.store(false);
             runtime->success.store(false);
             runtime->complete.store(true);
             post_event(EventKind::Error, WideToUtf8(i18n::Text(L"Turn failed: ")) + exception.what());
             post_event(EventKind::TurnFinished);
         } catch (...) {
-            flush_reasoning();
-            flush_text();
             runtime->cancelled.store(false);
             runtime->success.store(false);
             runtime->complete.store(true);
@@ -4117,6 +4079,7 @@ bool AppWindow::ActivityRowVisible() const {
 void AppWindow::UpdateSendButton() {
     const bool loading = SessionLoading();
     const bool running = !loading && IsActiveSessionRunning();
+    if (chat_view_) chat_view_->SetEditingEnabled(!running && !loading);
     const bool paused = !running && !loading && HasPausedTurn();
     bool has_text = false;
     if (!loading && !running && composer_ != nullptr) {

@@ -372,6 +372,24 @@ struct ChatViewLoadTest {
         }
 
         view.Clear();
+        view.SetActions({}, [](size_t) {}, [](size_t) {});
+        const auto last_prompt = view.AddUser("Editable prompt");
+        const auto has_action = [&](size_t item, ChatView::HitArea::Type type) {
+            HDC dc = GetDC(view.hwnd());
+            const auto hits = view.CalculateHitAreas(dc);
+            ReleaseDC(view.hwnd(), dc);
+            return std::any_of(hits.begin(), hits.end(), [&](const auto& hit) {
+                return hit.item == item && hit.type == type;
+            });
+        };
+        Check(has_action(last_prompt, ChatView::HitArea::Type::Edit), "idle prompt offers edit");
+        view.SetEditingEnabled(false);
+        Check(!has_action(last_prompt, ChatView::HitArea::Type::Edit) &&
+                  has_action(last_prompt, ChatView::HitArea::Type::Copy),
+              "running prompt offers copy without an edit hit target");
+        view.SetEditingEnabled(true);
+        Check(has_action(last_prompt, ChatView::HitArea::Type::Edit), "paused prompt offers edit again");
+        view.Clear();
         for (int index = 0; index < 24; ++index) view.AddUser("Earlier fixture message");
         const size_t live_tool = view.AddTool("run_command", R"({"command":"echo hit-test"})");
         view.FinishTool(live_tool, true, "fixture", 0, 12);
