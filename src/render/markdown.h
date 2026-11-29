@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -38,6 +39,12 @@ struct MarkdownLine {
 std::vector<MarkdownLine> ParseMarkdown(const std::wstring& source);
 std::shared_ptr<const std::vector<MarkdownLine>> ParseMarkdownCached(const std::wstring& source);
 std::vector<MarkdownLine> PlainTextLines(std::wstring_view source, bool code = false);
+
+// Measure cumulative pixel advances per wchar_t. Emit source slices in visual
+// line order without inserting a newline into the selectable text.
+void LayoutMarkdownRuns(const std::vector<MarkdownRun>& runs, int width, bool code,
+    const std::function<void(const MarkdownRun&, std::vector<int>&)>& measure,
+    const std::function<void(size_t run, size_t offset, size_t length, size_t line, int x, int width)>& place);
 
 // Incrementally renders a growing Markdown message. Completed top-level blocks
 // are parsed once and retained; only the current uncommitted block is reparsed.

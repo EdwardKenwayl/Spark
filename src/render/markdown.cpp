@@ -798,7 +798,99 @@ std::vector<MarkdownLine> FallbackParse(const std::wstring& source) {
     return lines;
 }
 
+struct WrapCharacter {
+    unsigned value;
+    size_t end;
+};
+
+WrapCharacter WrapCharacterAt(std::wstring_view text, size_t offset) {
+    const unsigned first = static_cast<unsigned>(text[offset++]);
+    if (first >= 0xD800 && first <= 0xDBFF && offset < text.size()) {
+        const unsigned second = static_cast<unsigned>(text[offset]);
+        if (second >= 0xDC00 && second <= 0xDFFF)
+            return {0x10000 + ((first - 0xD800) << 10) + second - 0xDC00, offset + 1};
+    }
+    return {first, offset};
+}
+
+bool IsWrapSpace(unsigned value) {
+    return value == L' ' || value == L'\t' || value == 0x3000;
+}
+
+bool IsEastAsian(unsigned value) {
+    return (value >= 0x2E80 && value <= 0x9FFF) || (value >= 0xAC00 && value <= 0xD7AF) ||
+           (value >= 0xF900 && value <= 0xFAFF) || (value >= 0xFF01 && value <= 0xFF60) ||
+           (value >= 0x20000 && value <= 0x323AF);
+}
+
+bool CanWrapBetween(unsigned before, unsigned after, bool code) {
+    if (IsWrapSpace(after)) return false;
+    if (code) return IsWrapSpace(before);
+    constexpr std::wstring_view opening =
+        L"([{\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\uFF08\uFF3B\uFF5B";
+    constexpr std::wstring_view closing =
+        L",.!?:;)]}\u2019\u201D\u2026\u3001\u3002\u3009\u300B\u300D\u300F\u3011\u3015"
+        L"\uFF01\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3D\uFF5D";
+    if ((before <= 0xFFFF && opening.find(static_cast<wchar_t>(before)) != opening.npos) ||
+        (after <= 0xFFFF && closing.find(static_cast<wchar_t>(after)) != closing.npos) ||
+        before == 0x00A0 || after == 0x00A0 || before == 0x202F || after == 0x202F) return false;
+    return IsWrapSpace(before) || IsEastAsian(before) || IsEastAsian(after);
+}
+
 }  // namespace
+
+void LayoutMarkdownRuns(const std::vector<MarkdownRun>& runs, int width, bool code,
+    const std::function<void(const MarkdownRun&, std::vector<int>&)>& measure,
+    const std::function<void(size_t, size_t, size_t, size_t, int, int)>& place) {
+    std::wstring text;
+    size_t size = 0;
+    for (const auto& run : runs) size += run.text.size();
+    text.reserve(size);
+    std::vector<int> advances;
+    advances.reserve(size + 1);
+    advances.push_back(0);
+    std::vector<int> run_advances;
+    for (const auto& run : runs) {
+        if (run.text.empty()) continue;
+        text += run.text;
+        run_advances.resize(run.text.size());
+        measure(run, run_advances);
+        const int base = advances.back();
+        for (int advance : run_advances) advances.push_back(base + advance);
+    }
+
+    size_t run = 0;
+    size_t run_start = 0;
+    for (size_t start = 0, line = 0; start < text.size(); ++line) {
+        size_t end = start;
+        size_t last_break = start;
+        unsigned previous = 0;
+        bool has_text = false;
+        for (; end < text.size();) {
+            const auto current = WrapCharacterAt(text, end);
+            if (has_text && CanWrapBetween(previous, current.value, code)) last_break = end;
+            const bool space = IsWrapSpace(current.value);
+            if (end > start && (code || !space) &&
+                advances[current.end] - advances[start] > std::max(1, width)) {
+                if (last_break > start) end = last_break;
+                break;
+            }
+            has_text = has_text || !space;
+            previous = current.value;
+            end = current.end;
+        }
+        for (size_t cursor = start; cursor < end;) {
+            while (cursor == run_start + runs[run].text.size()) {
+                run_start += runs[run++].text.size();
+            }
+            const size_t slice_end = std::min(end, run_start + runs[run].text.size());
+            place(run, cursor - run_start, slice_end - cursor, line,
+                  advances[cursor] - advances[start], advances[slice_end] - advances[cursor]);
+            cursor = slice_end;
+        }
+        start = end;
+    }
+}
 
 std::vector<MarkdownLine> PlainTextLines(std::wstring_view source, bool code) {
     std::vector<MarkdownLine> lines;

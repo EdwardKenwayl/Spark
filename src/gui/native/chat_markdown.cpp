@@ -125,9 +125,9 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
             continue;
         }
         const int start = top;
-        int x = line_left, height = FromDIP(18);
-        const auto next = [&] { top += height + FromDIP(2); x = line_left; height = FromDIP(18); };
-        for (const auto& run : line.runs) {
+        int height = FromDIP(18);
+        size_t current_line = 0;
+        const auto font_for = [&](const markdown::MarkdownRun& run) {
             wxFont font = line.code || run.style == Style::Code ? mono_ : body_;
             if (!line.code) {
                 if (run.style == Style::Bold || run.style == Style::BoldItalic || run.style == Style::Heading)
@@ -135,15 +135,37 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                 if (run.style == Style::Italic || run.style == Style::BoldItalic) font.MakeItalic();
                 if (run.style == Style::Heading) font.SetPointSize(std::max(1, body_.GetPointSize() * 5 / 4));
             }
-            dc.SetFont(font);
-            wxCoord text_height = 0, leading = 0;
-            dc.GetTextExtent("Ag", nullptr, &text_height, nullptr, &leading);
-            const wxColour ink = line.code || run.style == Style::Muted || run.style == Style::ListMarker ? Muted() :
-                run.style == Style::Code || run.style == Style::Link ? accent : Foreground();
-            const auto append = [&](const wxString& token, int token_width) {
+            return font;
+        };
+        markdown::LayoutMarkdownRuns(line.runs, right - line_left, line.code,
+            [&](const markdown::MarkdownRun& run, std::vector<int>& advances) {
+                dc.SetFont(font_for(run));
+                const wxString text(run.text);
+                wxArrayInt partial;
+                if (dc.GetPartialTextExtents(text, partial) && partial.size() == advances.size()) {
+                    std::copy(partial.begin(), partial.end(), advances.begin());
+                } else {
+                    for (size_t i = 0; i < advances.size(); ++i)
+                        advances[i] = dc.GetTextExtent(text.Left(i + 1)).x;
+                }
+            },
+            [&](size_t index, size_t offset, size_t length, size_t visual_line, int start_x, int token_width) {
+                if (visual_line != current_line) {
+                    top += height + FromDIP(2);
+                    height = FromDIP(18);
+                    current_line = visual_line;
+                }
+                const auto& run = line.runs[index];
+                const auto font = font_for(run);
+                dc.SetFont(font);
+                wxCoord text_height = 0, leading = 0;
+                dc.GetTextExtent("Ag", nullptr, &text_height, nullptr, &leading);
+                const int x = line_left + start_x;
+                const wxColour ink = line.code || run.style == Style::Muted || run.style == Style::ListMarker ? Muted() :
+                    run.style == Style::Code || run.style == Style::Link ? accent : Foreground();
                 if (!line.code && run.style == Style::Code)
                     row.panels.push_back({wxRect(x - FromDIP(2), top, token_width + FromDIP(4), height), PanelKind::InlineCode});
-                row.fragments.push_back({token, wxPoint(x, top), font, ink});
+                row.fragments.push_back({wxString(run.text.substr(offset, length)), wxPoint(x, top), font, ink});
                 row.fragments.back().separator = separator;
                 separator = 0;
                 if (!line.code && !run.destination.empty()) {
@@ -152,29 +174,8 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                     links->items[row.item].push_back({wxRect(x, top - row.fragments.front().origin.y,
                         token_width, std::max(FromDIP(14), text_height + leading)), run.destination});
                 }
-                x += token_width;
                 height = std::max(height, std::max(FromDIP(14), text_height + leading));
-            };
-            for (size_t begin = 0; begin < run.text.size();) {
-                const bool whitespace = std::iswspace(run.text[begin]) != 0;
-                size_t end = begin + 1;
-                while (end < run.text.size() && (std::iswspace(run.text[end]) != 0) == whitespace) ++end;
-                const wxString token(run.text.substr(begin, end - begin));
-                const int token_width = dc.GetTextExtent(token).x;
-                if (!whitespace && x > line_left && x + token_width > right) next();
-                if (!whitespace || x != line_left || line.code) {
-                    if (!whitespace && token_width > right - line_left && token.length() > 1) {
-                        for (size_t i = 0; i < token.length(); ++i) {
-                            const auto piece = token.Mid(i, 1);
-                            const int piece_width = dc.GetTextExtent(piece).x;
-                            if (x > line_left && x + piece_width > right) next();
-                            append(piece, piece_width);
-                        }
-                    } else append(token, token_width);
-                }
-                begin = end;
-            }
-        }
+            });
         if (line.code)
             row.panels.push_back({wxRect(left, start - FromDIP(2), width, top + height - start + FromDIP(4)), PanelKind::Code});
         top += height + (line.code ? FromDIP(4) : 0);

@@ -72,6 +72,40 @@ bool SameRendering(const std::vector<spark::markdown::MarkdownLine>& left,
 }  // namespace
 
 int main() {
+    using spark::markdown::LayoutMarkdownRuns;
+    using spark::markdown::MarkdownRun;
+    using spark::markdown::MarkdownStyle;
+    const auto wrapped = [](const std::vector<MarkdownRun>& runs, int width, bool code = false) {
+        std::vector<std::wstring> lines;
+        const auto measure = [](const MarkdownRun& run, std::vector<int>& advances) {
+            for (size_t i = 0; i < run.text.size(); ++i) advances[i] = static_cast<int>(i + 1);
+        };
+        LayoutMarkdownRuns(runs, width, code, measure, [&](size_t index, size_t offset, size_t length,
+                                                          size_t line, int, int) {
+            if (lines.size() <= line) lines.resize(line + 1);
+            lines[line].append(runs[index].text, offset, length);
+        });
+        return lines;
+    };
+    Check(wrapped({{L"\u7b2c 6 \u683c\u8d2d\u4e70\u7684\u65e5\u5fd7\u5df2\u6838\u5bf9"}}, 8) ==
+              std::vector<std::wstring>{L"\u7b2c 6 \u683c\u8d2d\u4e70\u7684", L"\u65e5\u5fd7\u5df2\u6838\u5bf9"},
+          "mixed Chinese and numbers fill the available width");
+    Check(wrapped({{L"\u8fd8\u6ca1\u5f00\u542f", MarkdownStyle::Bold}, {L"\u3002\u4e0b\u4e00\u6b65"}}, 4) ==
+              std::vector<std::wstring>{L"\u8fd8\u6ca1\u5f00", L"\u542f\u3002\u4e0b\u4e00", L"\u6b65"},
+          "closing punctuation stays with the preceding character across Markdown styles");
+    Check(wrapped({{L"\u6309\u300c"}, {L"Esc", MarkdownStyle::Code}, {L"\u300d\u540e\u8fd4\u56de"}}, 5) ==
+              std::vector<std::wstring>{L"\u6309", L"\u300cEsc\u300d", L"\u540e\u8fd4\u56de"},
+          "opening and closing punctuation stay with an inline code word");
+    Check(wrapped({{L"one co"}, {L"de", MarkdownStyle::Bold}, {L" word"}}, 6) ==
+              std::vector<std::wstring>{L"one ", L"code ", L"word"},
+          "an English word stays intact across Markdown styles");
+    Check(wrapped({{L"  foo_bar"}}, 5, true) == std::vector<std::wstring>{L"  foo", L"_bar"},
+          "preformatted spaces and overlong code are preserved");
+    const auto non_bmp_expected = sizeof(wchar_t) == 2
+        ? std::vector<std::wstring>{L"aa", L"\U0001F680b", L"b"}
+        : std::vector<std::wstring>{L"aa\U0001F680", L"bb"};
+    Check(wrapped({{L"aa\U0001F680bb"}}, 3) == non_bmp_expected,
+          "forced wrapping keeps a non-BMP character intact");
     using spark::markdown::MarkdownLine;
     using spark::markdown::MarkdownStyle;
 

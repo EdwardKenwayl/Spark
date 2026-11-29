@@ -863,16 +863,14 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
     int x = bounds.left;
     int y = bounds.top;
     int line_height = DpiScale(18);
-    const int right = bounds.right;
     HFONT previous_font = nullptr;
     const auto new_line = [&]() {
         y += line_height + DpiScale(2);
         x = bounds.left;
         line_height = DpiScale(18);
     };
-    const auto draw_token = [&](const std::wstring& token, MarkdownStyle style, HFONT font, COLORREF color,
-                                const std::wstring& destination) {
-        const int token_width = MeasureRunToken(device, font, token);
+    const auto draw_token = [&](const std::wstring& token, int token_width, MarkdownStyle style, HFONT font,
+                                COLORREF color, const std::wstring& destination) {
         const int token_height = std::max(line_height, RunLineHeight(device, font));
         if (link_regions != nullptr && !destination.empty()) {
             link_regions->emplace_back(RECT{x, y, x + std::max(1, token_width), y + token_height}, destination);
@@ -901,45 +899,39 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
                 SelectObject(device, previous_font);
             }
         }
-        x += token_width;
         line_height = token_height;
     };
 
     SetBkMode(device, TRANSPARENT);
-    for (const MarkdownRun& run : runs) {
-        const HFONT font = MarkdownFontForStyle(fonts, run.style, code_block);
-        const COLORREF color = MarkdownColorForStyle(run.style, code_block);
-        size_t start = 0;
-        while (start < run.text.size()) {
-            const bool whitespace = std::iswspace(run.text[start]) != 0;
-            size_t end = start + 1;
-            while (end < run.text.size() && (std::iswspace(run.text[end]) != 0) == whitespace) ++end;
-            const std::wstring token = run.text.substr(start, end - start);
-            const int token_width = MeasureRunToken(device, font, token);
-            if (!whitespace && x > bounds.left && x + token_width > right) new_line();
-            if (whitespace && x == bounds.left && !code_block && start != 0) {
-                start = end;
-                continue;
+    size_t current_line = 0;
+    markdown::LayoutMarkdownRuns(runs, bounds.right - bounds.left, code_block,
+        [&](const MarkdownRun& run, std::vector<int>& advances) {
+            const auto font = MarkdownFontForStyle(fonts, run.style, code_block);
+            const auto old_font = SelectObject(device, font);
+            SIZE size{};
+            int fitted = 0;
+            if (!GetTextExtentExPointW(device, run.text.data(), static_cast<int>(run.text.size()),
+                                      std::numeric_limits<int>::max(), &fitted, advances.data(), &size)) {
+                const int fallback = DpiScale(8);
+                for (size_t i = 0; i < advances.size(); ++i) advances[i] = fallback * static_cast<int>(i + 1);
             }
-            if (!whitespace && token_width > std::max(1, static_cast<int>(right - bounds.left)) && token.size() > 1) {
-                for (size_t index = 0; index < token.size();) {
-                    size_t next = index + 1;
-                    if (token[index] >= 0xD800 && token[index] <= 0xDBFF && next < token.size() &&
-                        token[next] >= 0xDC00 && token[next] <= 0xDFFF) {
-                        ++next;
-                    }
-                    const std::wstring piece = token.substr(index, next - index);
-                    const int piece_width = MeasureRunToken(device, font, piece);
-                    if (x > bounds.left && x + piece_width > right) new_line();
-                    draw_token(piece, run.style, font, color, run.destination);
-                    index = next;
-                }
+            SelectObject(device, old_font);
+        },
+        [&](size_t index, size_t offset, size_t length, size_t line, int left, int width) {
+            if (line != current_line) {
+                new_line();
+                current_line = line;
+            }
+            x = bounds.left + left;
+            const auto& run = runs[index];
+            if (draw || link_regions != nullptr) {
+                draw_token(run.text.substr(offset, length), width, run.style,
+                           MarkdownFontForStyle(fonts, run.style, code_block),
+                           MarkdownColorForStyle(run.style, code_block), run.destination);
             } else {
-                draw_token(token, run.style, font, color, run.destination);
+                line_height = std::max(line_height, RunLineHeight(device, MarkdownFontForStyle(fonts, run.style, code_block)));
             }
-            start = end;
-        }
-    }
+        });
     return y + line_height - bounds.top;
 }
 
