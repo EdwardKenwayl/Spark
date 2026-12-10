@@ -10,6 +10,7 @@
 
 #include "core/context_compactor.h"
 #include "core/external_agents.h"
+#include "core/model_catalog.h"
 #include "core/session_exchange.h"
 #include "platform/window_text.h"
 
@@ -1204,7 +1205,9 @@ void AppWindow::RestoreFromTray() {
 
 void AppWindow::OpenSettingsPage() {
     SetSettingsMode(true);
-    settings_.Open(window_, config_, [this](const AppConfig& saved) { ApplyConfiguration(saved); },
+    AppConfig settings_config = config_;
+    settings_config.active = new_chat_selection_;
+    settings_.Open(window_, settings_config, [this](const AppConfig& saved) { ApplyConfiguration(saved); },
                    [this]() { HandleSettingsDataChanged(); });
 }
 
@@ -1778,6 +1781,7 @@ void AppWindow::LoadOrCreateConfiguration() {
         config_.workspace.path = DefaultSparkWorkspace();
         SaveConfigAtomically(config_);
     }
+    new_chat_selection_ = config_.active;
     ApplyConfiguration(config_);
     const auto errors = ValidateConfig(config_, true);
     if (!errors.empty()) {
@@ -1813,11 +1817,18 @@ McpManager* AppWindow::McpForTurn(const AppConfig& config) {
 
 void AppWindow::ApplyConfiguration(AppConfig config) {
     const bool initialized = configuration_initialized_;
+    const bool has_active_session = !pending_new_conversation_ && !journal_.Path().empty();
+    const ActiveSelection runtime_selection = config_.active;
+    const ActiveSelection previous_new_chat_selection = new_chat_selection_;
     const bool theme_changed = !initialized || config_.ui.theme != config.ui.theme;
     const bool language_changed = !initialized || config_.ui.language != config.ui.language;
     const bool mcp_changed = !initialized || config_.permissions.allow_network != config.permissions.allow_network ||
         ConfigToJson(config_)["mcp_servers"] != ConfigToJson(config)["mcp_servers"];
     config_ = std::move(config);
+    new_chat_selection_ = NormalizeModelSelection(config_, config_.active, previous_new_chat_selection);
+    config_.active = has_active_session
+        ? NormalizeModelSelection(config_, runtime_selection, new_chat_selection_)
+        : new_chat_selection_;
     i18n::SetLocale(config_.ui.language);
     config_.config_path = config_path_;
     config_.workspace.path = AbsolutePath(ResolveConfigPath(config_.workspace.path, config_.config_path),
@@ -2749,6 +2760,7 @@ void AppWindow::PreparePendingConversation(const std::string& scope, const std::
     const auto* model = provider ? FindModel(*provider, config_.active.model) : nullptr;
     if (model) config_.active.reasoning_effort = EffectiveDefaultReasoningEffort(*model);
     pending_new_conversation_ = true;
+    config_.active = NormalizeModelSelection(config_, new_chat_selection_, config_.active);
     active_session_scope_ = scope == "project" ? "project" : "recent";
     active_project_name_ = active_session_scope_ == "project"
                                ? (project_name.empty() ? WideToUtf8(WorkspaceName(active_workspace_path_)) : project_name)
@@ -2797,6 +2809,13 @@ bool AppWindow::MaterializePendingConversation() {
     const auto scoped = journal_.Append("session.scope", {{"scope", scope}});
     if (!scoped.ok) {
         SetStatus(i18n::Text(L"Could not create a chat: ") + Utf8ToWide(scoped.error));
+        return false;
+    }
+    const auto model = journal_.Append("session.model_selection",
+        {{"provider", config_.active.provider}, {"model", config_.active.model},
+         {"reasoning_effort", config_.active.reasoning_effort}});
+    if (!model.ok) {
+        SetStatus(i18n::Text(L"Could not save the chat model: ") + Utf8ToWide(model.error));
         return false;
     }
     journal_.Append("session.permission", {{"mode", permission_mode_}});
@@ -2865,7 +2884,9 @@ void AppWindow::ChooseWorkspace() {
     SaveComposerState();
     config_.workspace.path = WideToUtf8(selected);
     active_workspace_path_ = config_.workspace.path;
-    SaveConfigAtomically(config_);
+    AppConfig persisted_config = config_;
+    persisted_config.active = new_chat_selection_;
+    SaveConfigAtomically(persisted_config);
     const auto opened = journal_.Open(config_.storage.data_dir, active_workspace_path_);
     if (!opened.ok) {
         SetStatus(i18n::Text(L"Could not switch projects: ") + Utf8ToWide(opened.error));
@@ -3146,7 +3167,9 @@ void AppWindow::ShowPermissionMenu(POINT anchor) {
         ApplyPermissionMode(&config_, permission_mode_);
         ReloadMcpWhenIdle();
     }
-    SaveConfigAtomically(config_);
+    AppConfig persisted_config = config_;
+    persisted_config.active = new_chat_selection_;
+    SaveConfigAtomically(persisted_config);
     if (!journal_.Path().empty()) {
         journal_.Append("session.permission", {{"mode", permission_mode_}});
     }
@@ -3258,7 +3281,14 @@ void AppWindow::ShowReasoningMenu(POINT anchor, const std::string& provider_id, 
     config_.active.provider = provider_id;
     config_.active.model = model_id;
     config_.active.reasoning_effort = effort;
-    SaveConfigAtomically(config_);
+    if (pending_new_conversation_) {
+        new_chat_selection_ = config_.active;
+        SaveConfigAtomically(config_);
+    } else {
+        const auto saved = journal_.Append("session.model_selection",
+            {{"provider", provider_id}, {"model", model_id}, {"reasoning_effort", effort}});
+        if (!saved.ok) SetStatus(i18n::Text(L"Could not save the chat model: ") + Utf8ToWide(saved.error));
+    }
     RefreshModelButton();
     SetStatus(i18n::Text(L"Reasoning effort changed to: ") + ReasoningLabel(effort));
 }
@@ -3277,7 +3307,15 @@ void AppWindow::ApplyModelChoice(const std::string& provider_id, const std::stri
                std::find(efforts.begin(), efforts.end(), config_.active.reasoning_effort) == efforts.end()) {
         config_.active.reasoning_effort = EffectiveDefaultReasoningEffort(*model);
     }
-    SaveConfigAtomically(config_);
+    if (pending_new_conversation_) {
+        new_chat_selection_ = config_.active;
+        SaveConfigAtomically(config_);
+    } else {
+        const auto saved = journal_.Append("session.model_selection",
+            {{"provider", provider_id}, {"model", model_id},
+             {"reasoning_effort", config_.active.reasoning_effort}});
+        if (!saved.ok) SetStatus(i18n::Text(L"Could not save the chat model: ") + Utf8ToWide(saved.error));
+    }
     RefreshModelButton();
     RefreshContextLabel();
     SetStatus(i18n::Text(L"Model changed to: ") + ProviderDisplayName(*provider) + L" / " + ModelDisplayName(*model));

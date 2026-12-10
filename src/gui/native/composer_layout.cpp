@@ -114,8 +114,16 @@ void NativeFrame::ModelMenu() {
         config_.active.provider = targets[selected - 100].first;
         config_.active.model = targets[selected - 100].second;
         if (const auto* model = SelectedModel()) config_.active.reasoning_effort = EffectiveDefaultReasoningEffort(*model);
-        const auto saved = SaveConfigAtomically(config_);
-        if (!saved.ok) Error(saved.error);
+        if (auto* view = Active()) {
+            const auto saved = view->journal.Append("session.model_selection",
+                {{"provider", config_.active.provider}, {"model", config_.active.model},
+                 {"reasoning_effort", config_.active.reasoning_effort}});
+            if (!saved.ok) Error(saved.error);
+        } else {
+            new_chat_selection_ = config_.active;
+            const auto saved = SaveConfigAtomically(config_);
+            if (!saved.ok) Error(saved.error);
+        }
         RefreshModels();
         ReasoningMenu();
     } else if (selected == 30000) ReasoningMenu();
@@ -136,8 +144,16 @@ void NativeFrame::ReasoningMenu() {
     if (!guard || guard->IsBeingDeleted()) return;
     if (selected < 100 || static_cast<size_t>(selected - 100) >= efforts.size()) return;
     config_.active.reasoning_effort = efforts[selected - 100];
-    const auto saved = SaveConfigAtomically(config_);
-    if (!saved.ok) Error(saved.error);
+    if (auto* view = Active()) {
+        const auto saved = view->journal.Append("session.model_selection",
+            {{"provider", config_.active.provider}, {"model", config_.active.model},
+             {"reasoning_effort", config_.active.reasoning_effort}});
+        if (!saved.ok) Error(saved.error);
+    } else {
+        new_chat_selection_ = config_.active;
+        const auto saved = SaveConfigAtomically(config_);
+        if (!saved.ok) Error(saved.error);
+    }
     RefreshModels();
 }
 

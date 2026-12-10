@@ -1,5 +1,6 @@
 #include "gui/app.h"
 #include "gui/localization.h"
+#include "core/model_catalog.h"
 #include "platform/clock.h"
 
 namespace spark {
@@ -51,6 +52,15 @@ void AppWindow::PollSessionLoad() {
             journal_ = std::move(loaded->journal);
             show_active_placeholder_ = false;
             const auto& state = journal_.State();
+            ActiveSelection saved_selection = new_chat_selection_;
+            const auto model_selection = state.metadata.find("model_selection");
+            if (model_selection != state.metadata.end() && model_selection->is_object()) {
+                saved_selection.provider = model_selection->value("provider", std::string{});
+                saved_selection.model = model_selection->value("model", std::string{});
+                saved_selection.reasoning_effort = model_selection->value("reasoning_effort", std::string{});
+            }
+            config_.active = NormalizeModelSelection(config_, saved_selection, new_chat_selection_);
+            RefreshModelButton();
             active_workspace_path_ = state.workspace.empty() ? config_.workspace.path : state.workspace;
             const std::string scope = state.metadata.value("scope", std::string("recent"));
             if (scope == "project" && !FindProjectName(state.workspace, nullptr)) {

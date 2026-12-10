@@ -4,6 +4,7 @@
 #include "gui/history_window.h"
 #include "gui/chat_ui_helpers.h"
 #include "core/external_agents.h"
+#include "core/model_catalog.h"
 #include "platform/clock.h"
 
 #include <wx/menu.h>
@@ -97,6 +98,9 @@ void NativeFrame::Send() {
         if (!opened.ok) { Error(opened.error); return; }
         created->journal.MutableState().metadata["scope"] = project_workspace_.empty() ? "recent" : "project";
         created->journal.Append("session.scope", {{"scope", project_workspace_.empty() ? "recent" : "project"}});
+        created->journal.Append("session.model_selection",
+            {{"provider", config_.active.provider}, {"model", config_.active.model},
+             {"reasoning_effort", config_.active.reasoning_effort}});
         created->journal.MutableState().title = TruncateUtf8(text.empty() ? "Attachment" : text, 80);
         created->journal.Append("session.title", {{"title", created->journal.State().title}});
         active_ = created->journal.Path();
@@ -392,6 +396,16 @@ void NativeFrame::Tick(wxTimerEvent&) {
         views_[path] = std::move(pending_view_);
         loading_path_.clear(); chat_->SetLoading(0);
         if (active_ == path) {
+            const auto& metadata = views_[path]->journal.State().metadata;
+            const auto selection = metadata.find("model_selection");
+            if (selection != metadata.end() && selection->is_object()) {
+                ActiveSelection saved;
+                saved.provider = selection->value("provider", std::string{});
+                saved.model = selection->value("model", std::string{});
+                saved.reasoning_effort = selection->value("reasoning_effort", std::string{});
+                config_.active = NormalizeModelSelection(config_, saved, new_chat_selection_);
+                RefreshModels();
+            }
             chat_->SetTranscript(&views_[path]->transcript, switch_view);
             title_->SetLabel(U(views_[path]->journal.State().title));
             if (switch_view) RestoreDraft();

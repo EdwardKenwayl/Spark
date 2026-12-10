@@ -561,6 +561,9 @@ Result<void> SessionJournal::LoadEvents(std::istream& stream, const Cancellation
                 state_.title = payload.value("title", state_.title);
             } else if (type == "session.permission") {
                 RecordPermission(state_, payload);
+            } else if (type == "session.model_selection") {
+                if (!state_.metadata.is_object()) state_.metadata = nlohmann::json::object();
+                state_.metadata["model_selection"] = payload;
             } else if (type == "session.scope") {
                 scope = payload.value("scope", std::string{});
             } else if (type == "message") {
@@ -620,6 +623,7 @@ Result<void> SessionJournal::LoadEvents(std::istream& stream, const Cancellation
                 restore_metadata("turn_usages", nlohmann::json::array());
                 restore_metadata("tool_durations_ms", nlohmann::json::object());
                 restore_metadata("turn_errors", nlohmann::json::array());
+                restore_metadata("model_selection", nlohmann::json::object());
                 if (snapshot.messages.size() == state_.messages.size()) {
                     restore_metadata("last_response_context", nullptr);
                     restore_metadata("latest_context_tokens", nullptr);

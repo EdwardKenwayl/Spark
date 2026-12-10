@@ -2,6 +2,7 @@
 #include "gui/localization.h"
 #include "gui/native/popup_menu.h"
 #include "gui/native/text_prompt.h"
+#include "core/model_catalog.h"
 #include "core/session_exchange.h"
 #include "platform/clock.h"
 
@@ -207,6 +208,7 @@ void NativeFrame::NewConversation(int project) {
     pending_view_.reset();
     loading_path_.clear();
     active_.clear();
+    config_.active = NormalizeModelSelection(config_, new_chat_selection_, config_.active);
     history_->SetSelection(wxNOT_FOUND);
     project_list_->SetSelection(wxNOT_FOUND);
     edit_row_ = kNoChatItem;
@@ -224,7 +226,6 @@ void NativeFrame::NewConversation(int project) {
         wxString(i18n::Format(L"What would you like to do in {project}?", {{L"project", Utf8ToWide(project_name_)}}));
     chat_->SetEmptyTitle(title);
     title_->SetLabel(T(L"New chat"));
-    if (const auto* model = SelectedModel()) config_.active.reasoning_effort = EffectiveDefaultReasoningEffort(*model);
     RefreshModels();
     RestoreDraft();
     UpdateControls();
@@ -241,6 +242,19 @@ void NativeFrame::OpenConversation(const std::string& path) {
     edit_row_ = kNoChatItem;
     const auto cached = views_.find(path);
     active_ = path;
+    config_.active = new_chat_selection_;
+    if (cached != views_.end()) {
+        const auto& metadata = cached->second->journal.State().metadata;
+        const auto selection = metadata.find("model_selection");
+        if (selection != metadata.end() && selection->is_object()) {
+            ActiveSelection saved;
+            saved.provider = selection->value("provider", std::string{});
+            saved.model = selection->value("model", std::string{});
+            saved.reasoning_effort = selection->value("reasoning_effort", std::string{});
+            config_.active = NormalizeModelSelection(config_, saved, new_chat_selection_);
+        }
+        RefreshModels();
+    }
     RefreshSummary();
     project_workspace_.clear(); project_name_.clear();
     for (const auto& item : history_items_) if (item.path == path) {

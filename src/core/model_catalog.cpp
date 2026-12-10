@@ -30,6 +30,21 @@ Result<ActiveSelection> ResolveSubAgentSelection(const AppConfig& config, const 
     return Result<ActiveSelection>::Success(std::move(selected));
 }
 
+ActiveSelection NormalizeModelSelection(const AppConfig& config, const ActiveSelection& requested,
+                                        const ActiveSelection& fallback) {
+    const auto* provider = FindProvider(config, requested.provider);
+    const auto* model = provider == nullptr ? nullptr : FindModel(*provider, requested.model);
+    if (model == nullptr) return fallback;
+    ActiveSelection selected = requested;
+    const auto efforts = EffectiveReasoningEfforts(*model);
+    if (efforts.empty()) {
+        selected.reasoning_effort.clear();
+    } else if (std::find(efforts.begin(), efforts.end(), selected.reasoning_effort) == efforts.end()) {
+        selected.reasoning_effort = EffectiveDefaultReasoningEffort(*model);
+    }
+    return selected;
+}
+
 nlohmann::json ConfiguredModelsPage(const AppConfig& config, size_t offset, size_t limit) {
     constexpr size_t kMaxBytes = 4096;
     limit = std::clamp<size_t>(limit, 1, 16);

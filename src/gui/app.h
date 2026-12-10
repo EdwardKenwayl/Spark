@@ -437,6 +437,7 @@ private:
     HICON tray_icon_ = nullptr;
     CompletionNotifications completion_notifications_;
     AppConfig config_;
+    ActiveSelection new_chat_selection_;
     SessionJournal journal_;
     SessionLoader session_loader_;
     NativeHistoryLoader history_loader_{240};

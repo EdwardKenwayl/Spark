@@ -105,6 +105,7 @@ private:
     const ModelConfig* SelectedModel() const;
 
     AppConfig config_;
+    ActiveSelection new_chat_selection_;
     NativeRuntime runtime_;
     SessionLoader loader_;
     SessionLoader side_loader_;

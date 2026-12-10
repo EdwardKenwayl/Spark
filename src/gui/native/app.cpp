@@ -1,5 +1,6 @@
 #include "gui/native/app.h"
 #include "core/context_compactor.h"
+#include "core/model_catalog.h"
 #include "gui/localization.h"
 #include "gui/native/startup_dpi.h"
 #include "gui/native/summary_popup.h"
@@ -56,7 +57,7 @@ private:
 
 NativeFrame::NativeFrame(AppConfig config)
     : wxFrame(nullptr, wxID_ANY, "Spark"),
-      config_(std::move(config)), timer_(this) {
+      config_(std::move(config)), new_chat_selection_(config_.active), timer_(this) {
     const auto saved_geometry = LoadWindowGeometry(config_.storage.data_dir);
     ApplyNativeStartupDpi(*this, saved_geometry);
     for (const auto* relative : {"../share/spark/spark_agent.ico", "../Resources/spark_agent.ico"}) {
@@ -218,7 +219,9 @@ void NativeFrame::CreateChat() {
     permissions_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
         ApplyPermissionMode(&config_, permissions_->GetSelection() == 2 ? "full_access" :
                                        permissions_->GetSelection() == 1 ? "approve_for_me" : "ask");
-        const auto saved = SaveConfigAtomically(config_);
+        AppConfig persisted_config = config_;
+        persisted_config.active = new_chat_selection_;
+        const auto saved = SaveConfigAtomically(persisted_config);
         if (!saved.ok) Error(saved.error);
         if (auto* view = Active(); view && !runtime_.Running(active_) && !external_.count(active_)) {
             view->journal.Append("session.permission", {{"mode", config_.permissions.default_mode}});
@@ -268,8 +271,15 @@ const ModelConfig* NativeFrame::SelectedModel() const {
     return provider ? FindModel(*provider, config_.active.model) : nullptr;
 }
 void NativeFrame::ApplyConfig(const AppConfig& config) {
+    const ActiveSelection runtime_selection = config_.active;
+    const ActiveSelection previous_new_chat_selection = new_chat_selection_;
+    const bool has_active_conversation = !active_.empty();
     const bool language_changed = config_.ui.language != config.ui.language;
     config_ = config;
+    new_chat_selection_ = NormalizeModelSelection(config_, config_.active, previous_new_chat_selection);
+    config_.active = has_active_conversation
+        ? NormalizeModelSelection(config_, runtime_selection, new_chat_selection_)
+        : new_chat_selection_;
     i18n::SetLocale(config_.ui.language);
     const bool dark = config_.ui.theme == "dark" ||
         (config_.ui.theme != "light" && wxSystemSettings::GetAppearance().IsDark());
@@ -314,12 +324,14 @@ void NativeFrame::OpenSettings() {
     RestoreWindow();
     SaveDraft();
     shell_->Hide();
+    AppConfig settings_config = config_;
+    settings_config.active = new_chat_selection_;
     if (!settings_) {
-        settings_ = new NativeSettings(this, config_, [this](const AppConfig& config) { ApplyConfig(config); },
+        settings_ = new NativeSettings(this, settings_config, [this](const AppConfig& config) { ApplyConfig(config); },
                                        [this] { settings_->Hide(); shell_->Show(); Layout(); });
         settings_->SetName("spark.settings");
         root_->Add(settings_, 1, wxEXPAND);
-    } else settings_->Reload(config_);
+    } else settings_->Reload(settings_config);
     settings_->Show();
     Layout();
 }
