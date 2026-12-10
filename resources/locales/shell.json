@@ -1750,5 +1750,17 @@
     "es-ES": "Ultra",
     "pt-BR": "Ultra",
     "ru-RU": "Ultra"
+  },
+  "Could not save the chat model: ": {
+    "en-US": "Could not save the chat model: ",
+    "zh-CN": "无法保存聊天模型：",
+    "zh-TW": "無法儲存聊天模型：",
+    "ja-JP": "チャットモデルを保存できません: ",
+    "ko-KR": "채팅 모델을 저장할 수 없습니다: ",
+    "de-DE": "Chatmodell konnte nicht gespeichert werden: ",
+    "fr-FR": "Impossible d’enregistrer le modèle de chat : ",
+    "es-ES": "No se pudo guardar el modelo del chat: ",
+    "pt-BR": "Não foi possível salvar o modelo do chat: ",
+    "ru-RU": "Не удалось сохранить модель чата: "
   }
 }
