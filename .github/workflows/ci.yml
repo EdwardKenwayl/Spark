@@ -60,6 +60,11 @@ jobs:
         with:
           name: spark-linux-build-log
           path: build.log
+      - name: Report Linux build errors
+        if: failure()
+        run: |
+          grep -E 'error:|fatal error:|undefined reference|ld: ' build.log |
+            while IFS= read -r line; do echo "::error::$line"; done
       - name: Run runtime and focused provider GUI tests
         env:
           SPARK_PROVIDER_SCREENSHOTS: ${{ runner.temp }}/spark-provider
@@ -87,6 +92,11 @@ jobs:
         with:
           name: spark-macos-build-log
           path: build.log
+      - name: Report macOS build errors
+        if: failure()
+        run: |
+          grep -E 'error:|fatal error:|undefined reference|ld: ' build.log |
+            while IFS= read -r line; do echo "::error::$line"; done
       - name: Run runtime tests
         # The macOS runner has no Aqua desktop session. Keep deterministic
         # core/native rendering tests while skipping window interaction tests.
