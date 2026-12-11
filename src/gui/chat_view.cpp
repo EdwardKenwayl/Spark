@@ -870,10 +870,16 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
         line_height = DpiScale(18);
     };
     const auto draw_token = [&](const std::wstring& token, int token_width, MarkdownStyle style, HFONT font,
-                                COLORREF color, const std::wstring& destination) {
+                                COLORREF color, const std::wstring& destination, size_t link_start = 0,
+                                size_t link_end = 0) {
         const int token_height = std::max(line_height, RunLineHeight(device, font));
         if (link_regions != nullptr && !destination.empty()) {
-            link_regions->emplace_back(RECT{x, y, x + std::max(1, token_width), y + token_height}, destination);
+            const size_t start = destination == token ? 0 : std::min(link_start, token.size());
+            const size_t end = destination == token ? token.size() : std::min(link_end, token.size());
+            const int left = x + MeasureRunToken(device, font, token.substr(0, start));
+            const int right = x + MeasureRunToken(device, font, token.substr(0, end));
+            if (right > left)
+                link_regions->emplace_back(RECT{left, y, right, y + token_height}, destination);
         }
         if (draw) {
             if (style == MarkdownStyle::Code && !code_block) {
@@ -925,9 +931,24 @@ int RenderStyledRuns(HDC device, const std::vector<MarkdownRun>& runs, const REC
             x = bounds.left + left;
             const auto& run = runs[index];
             if (draw || link_regions != nullptr) {
+                std::wstring destination = run.destination;
+                size_t path_start = 0, path_end = 0;
+                if (destination.empty()) {
+                    for (const auto& candidate : ui::FindFilePathCandidates(run.text, run.style == MarkdownStyle::Code)) {
+                        const size_t candidate_end = candidate.offset + candidate.length;
+                        const size_t token_end = offset + length;
+                        if (candidate.offset >= token_end || candidate_end <= offset) continue;
+                        destination = candidate.value;
+                        path_start = candidate.offset > offset ? candidate.offset - offset : 0;
+                        path_end = std::min(candidate_end, token_end) - offset;
+                        break;
+                    }
+                } else {
+                    path_end = length;
+                }
                 draw_token(run.text.substr(offset, length), width, run.style,
                            MarkdownFontForStyle(fonts, run.style, code_block),
-                           MarkdownColorForStyle(run.style, code_block), run.destination);
+                           MarkdownColorForStyle(run.style, code_block), destination, path_start, path_end);
             } else {
                 line_height = std::max(line_height, RunLineHeight(device, MarkdownFontForStyle(fonts, run.style, code_block)));
             }
@@ -2569,6 +2590,9 @@ void ChatView::ReleaseBackBuffer() {
 void ChatView::InvalidateItemHeight(size_t index) {
     heights_dirty_ = true;
     hit_areas_dirty_ = true;
+    if (selection_layout_ != nullptr &&
+        (selection_layout_->dragging || selection_layout_->selection.HasText()))
+        ResetSelection();
     if (layout_cache_ != nullptr) {
         if (index == static_cast<size_t>(-1) ||
             (index < items_.size() && (items_[index].kind == ChatItemKind::Tool ||
@@ -3101,9 +3125,16 @@ void ChatView::ClampScroll(int content_height, int viewport_height) {
 }
 
 void ChatView::SetHover(const HitArea& area) {
-    const bool changed = hover_item_ != area.item || hover_type_ != area.type;
+    const bool changed = hover_item_ != area.item || hover_type_ != area.type ||
+                         hover_destination_ != area.destination;
     hover_item_ = area.item;
     hover_type_ = area.type;
+    hover_rect_ = area.rect;
+    hover_destination_.clear();
+    if (area.type == HitArea::Type::Link) {
+        const auto resolved = ResolveMarkdownLink(area.destination, link_base_directory_);
+        hover_destination_ = resolved.kind == MarkdownLinkKind::File ? resolved.target : area.destination;
+    }
     if (changed) {
         auto* browser = history_owner_ ? history_owner_->history_browser_.get() : history_browser_.get();
         if (browser) {
@@ -3518,6 +3549,10 @@ LRESULT ChatView::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                 }
             }
 
+            if (toolbar_tooltip == nullptr && hover_type_ == HitArea::Type::Link && !hover_destination_.empty()) {
+                toolbar_tooltip = hover_destination_.c_str();
+                toolbar_anchor = hover_rect_;
+            }
             DrawScrollRail(buffer, client);
             if (toolbar_tooltip != nullptr) {
                 DrawToolbarTooltip(buffer, text_font_, client, toolbar_anchor, toolbar_tooltip);

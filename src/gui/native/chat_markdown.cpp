@@ -173,6 +173,23 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                     if (!links) { links = new NativeMarkdownLinks; SetClientObject(links); }
                     links->items[row.item].push_back({wxRect(x, top - row.fragments.front().origin.y,
                         token_width, std::max(FromDIP(14), text_height + leading)), run.destination});
+                } else if (!line.code) {
+                    for (const auto& candidate : ui::FindFilePathCandidates(run.text, run.style == Style::Code)) {
+                        const size_t token_end = offset + length;
+                        const size_t candidate_end = candidate.offset + candidate.length;
+                        if (candidate.offset >= token_end || candidate_end <= offset) continue;
+                        const size_t start = candidate.offset > offset ? candidate.offset - offset : 0;
+                        const size_t end = std::min(candidate_end, token_end) - offset;
+                        dc.SetFont(font);
+                        const int left = x + dc.GetTextExtent(text.Left(start)).x;
+                        const int right = x + dc.GetTextExtent(text.Left(end)).x;
+                        if (right <= left) continue;
+                        auto* links = MarkdownLinks(this);
+                        if (!links) { links = new NativeMarkdownLinks; SetClientObject(links); }
+                        links->items[row.item].push_back({wxRect(left, top - row.fragments.front().origin.y,
+                            right - left, std::max(FromDIP(14), text_height + leading)), candidate.value});
+                        break;
+                    }
                 }
                 height = std::max(height, std::max(FromDIP(14), text_height + leading));
             });

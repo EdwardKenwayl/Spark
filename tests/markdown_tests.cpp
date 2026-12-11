@@ -156,6 +156,12 @@ int main() {
           std::vector<std::string>{"open", "-R", "--", unusual}, "macOS reveal preserves a separate path argument");
     Check(FileRevealCommand(FileRevealPlatform::Linux, std::string("/tmp/a\0b", 8)).empty() &&
           FileRevealCommand(FileRevealPlatform::MacOS, "").empty(), "invalid reveal inputs produce no command");
+    const auto absolute_paths = FindFilePathCandidates(L"Open D:\\Steam\\game files\\mod.dll now", false);
+    Check(absolute_paths.size() == 1 && absolute_paths.front().value == L"D:\\Steam\\game files\\mod.dll",
+          "plain Windows paths with spaces become one interactive file target");
+    const auto relative_path = FindFilePathCandidates(L"src/render/markdown.cpp", true);
+    Check(relative_path.size() == 1 && relative_path.front().value == L"src/render/markdown.cpp",
+          "relative source paths become interactive file targets");
 
     const auto headings = spark::markdown::ParseMarkdown(L"# Title\n\nBody");
     Check(HasRun(headings, L"Title", spark::markdown::MarkdownStyle::Heading), "heading style");

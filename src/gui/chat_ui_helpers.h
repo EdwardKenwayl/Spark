@@ -24,6 +24,88 @@ inline bool IsAttachmentPath(std::string_view path) {
         (path.size() >= 2 && path[0] == '\\' && path[1] == '\\');
 }
 
+struct FilePathCandidate {
+    size_t offset = 0;
+    size_t length = 0;
+    std::wstring value;
+};
+
+inline bool IsPathStart(std::wstring_view text, size_t index) {
+    if (index + 2 < text.size() &&
+        ((text[index] >= L'A' && text[index] <= L'Z') || (text[index] >= L'a' && text[index] <= L'z')) &&
+        text[index + 1] == L':' && (text[index + 2] == L'\\' || text[index + 2] == L'/'))
+        return true;
+    if (index + 1 < text.size() && text[index] == L'\\' &&
+        (text[index + 1] == L'\\' || text[index + 1] == L'/'))
+        return true;
+    if (text[index] == L'/' || (index + 1 < text.size() && text[index] == L'~' &&
+                                (text[index + 1] == L'/' || text[index + 1] == L'\\')))
+        return true;
+    return index + 1 < text.size() && text[index] == L'.' &&
+           (text[index + 1] == L'/' || text[index + 1] == L'\\');
+}
+
+inline bool IsPathTerminator(wchar_t value) {
+    return value == L'\r' || value == L'\n' || value == L'\t' || value == L'`' ||
+           value == L'<' || value == L'>' || value == L'"' || value == L'\'' ||
+           value == L',' || value == L';' || value == L'!' || value == L'?' ||
+           value == L'\u3001' || value == L'\u3002' || value == L'\uff01' || value == L'\uff1f';
+}
+
+inline bool HasFileExtension(std::wstring_view value) {
+    const size_t separator = value.find_last_of(L"\\/");
+    const size_t dot = value.find_last_of(L'.');
+    if (dot == std::wstring_view::npos || dot <= separator + 1 || dot + 1 >= value.size()) return false;
+    if (value.size() - dot - 1 > 16) return false;
+    for (size_t index = dot + 1; index < value.size(); ++index) {
+        const wchar_t c = value[index];
+        if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+              (c >= L'0' && c <= L'9') || c == L'_'))
+            return false;
+    }
+    return true;
+}
+
+// Finds paths in rendered text without changing the transcript. Markdown links
+// still provide their explicit destination; this is for plain paths and file
+// citations rendered as inline code.
+inline std::vector<FilePathCandidate> FindFilePathCandidates(std::wstring_view text, bool allow_bare_filename) {
+    std::vector<FilePathCandidate> result;
+    for (size_t start = 0; start < text.size(); ++start) {
+        if (!IsPathStart(text, start) &&
+            !(allow_bare_filename && (start == 0 || text[start - 1] == L' ') &&
+              text.find(L'.', start) != std::wstring_view::npos))
+            continue;
+        size_t end = start;
+        bool extension = false;
+        while (end < text.size()) {
+            const wchar_t c = text[end];
+            if (IsPathTerminator(c)) break;
+            if (c == L' ') {
+                if (extension) break;
+                if (!IsPathStart(text, start)) break;
+            }
+            ++end;
+            extension = HasFileExtension(text.substr(start, end - start));
+        }
+        while (end > start && (text[end - 1] == L'.' || text[end - 1] == L':' ||
+                               text[end - 1] == L')' || text[end - 1] == L']' || text[end - 1] == L'}'))
+            --end;
+        const auto candidate = text.substr(start, end - start);
+        if (candidate.empty() || (!IsPathStart(text, start) &&
+                                  (!allow_bare_filename || !HasFileExtension(candidate))) ||
+            (!IsPathStart(text, start) && candidate.find_first_of(L"\\/") == std::wstring_view::npos))
+            continue;
+        const bool duplicate = std::any_of(result.begin(), result.end(), [&](const auto& found) {
+            return found.offset == start && found.length == candidate.size();
+        });
+        if (!duplicate)
+            result.push_back({start, candidate.size(), std::wstring(candidate)});
+        start = end > start ? end - 1 : start;
+    }
+    return result;
+}
+
 // Decode generated references for display/editing; journal entries stay unchanged.
 inline std::string UserMessageText(std::string_view source, std::vector<std::string>* attachments = nullptr) {
     constexpr std::string_view marker = u8"[附件引用]";

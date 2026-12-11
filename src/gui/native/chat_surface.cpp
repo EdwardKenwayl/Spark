@@ -268,7 +268,10 @@ NativeChatSurface::NativeChatSurface(wxWindow* parent)
         if (selecting_ && !HasCapture()) CaptureMouse();
         Refresh(false);
     });
-    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { selecting_ = false; });
+    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) {
+        selecting_ = false;
+        selection_ = {};
+    });
     Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
         if (selecting_ && event.LeftIsDown()) {
             const auto offset = event.GetPosition() - selection_down_;
@@ -280,9 +283,11 @@ NativeChatSurface::NativeChatSurface(wxWindow* parent)
             return;
         }
         const auto hit = HitAt(event.GetPosition());
-        if (hit.item != hovered_ || hit.action != hovered_action_) {
+        if (hit.item != hovered_ || hit.action != hovered_action_ ||
+            hit.destination != hovered_destination_) {
             hovered_ = hit.item;
             hovered_action_ = hit.action;
+            hovered_destination_ = hit.destination;
             if (history_browser_)
                 history_browser_->Hover(hit.action == Action::Rail ? hit.item : kNoChatItem, MonotonicMillis());
             UnsetToolTip();
@@ -291,6 +296,10 @@ NativeChatSurface::NativeChatSurface(wxWindow* parent)
                 SetToolTip(T(item && item->kind == ChatItemKind::User ? L"Copy message" : L"Copy reply"));
             } else if (hit.action == Action::CopyTool) SetToolTip(T(L"Copy output"));
             else if (hit.action == Action::Edit) SetToolTip(T(L"Edit message"));
+            else if (hit.action == Action::Link) {
+                const auto link = ResolveNativeLink(hit.destination);
+                if (!link.target.empty()) SetToolTip(link.target);
+            }
             Refresh(false);
         }
         SetCursor(hit.action == Action::None ? wxCURSOR_ARROW : wxCURSOR_HAND);
@@ -298,6 +307,7 @@ NativeChatSurface::NativeChatSurface(wxWindow* parent)
     Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) {
         hovered_ = kNoChatItem;
         hovered_action_ = Action::None;
+        hovered_destination_.clear();
         if (history_browser_) history_browser_->Hover(kNoChatItem, 0);
         UnsetToolTip();
         SetCursor(wxCURSOR_ARROW);
@@ -444,6 +454,9 @@ void NativeChatSurface::Changed() {
         markdown_.clear();
         row_cache_.clear();
         ui::ClearNativeMarkdownLinks(this);
+        selection_ = {};
+        selecting_ = false;
+        if (HasCapture()) ReleaseMouse();
         ResetThumbnails();
     }
     dirty_ = true;
@@ -554,7 +567,12 @@ void NativeChatSurface::Reflow(wxDC& dc) {
     activity_item_ = activity_status_ = kNoChatItem;
     earlier_bounds_ = {};
     dirty_ = false;
-    if (layout_width_ != GetClientSize().x) row_cache_.clear();
+    if (layout_width_ != GetClientSize().x) {
+        row_cache_.clear();
+        selection_ = {};
+        selecting_ = false;
+        if (HasCapture()) ReleaseMouse();
+    }
     layout_width_ = GetClientSize().x;
     const int available_left = std::min(FromDIP(46), layout_width_ / 4);
     const int available = std::max(1, layout_width_ - available_left - std::min(FromDIP(22), layout_width_ / 4));
@@ -1184,6 +1202,11 @@ NativeChatSurface::Hit NativeChatSurface::HitAt(const wxPoint& client_point) con
         if (row.copy.Contains(point)) return {row.item, Action::Copy};
         if (row.tool_copy.Contains(point)) return {row.item, Action::CopyTool};
         if (editing_enabled_ && row.edit.Contains(point)) return {row.item, Action::Edit};
+        if (!row.fragments.empty()) {
+            const auto destination = ui::NativeMarkdownLinkAt(this, row.item, point.x, point.y,
+                                                              row.fragments.front().origin.y);
+            if (!destination.empty()) return {row.item, Action::Link, kNoChatItem, destination};
+        }
         if (row.group_header.Contains(point)) return {row.item, Action::Group};
         if (row.header.Contains(point)) {
             const auto* item = transcript_ ? transcript_->Item(row.item) : nullptr;
@@ -1222,6 +1245,12 @@ void NativeChatSurface::Click(wxMouseEvent& event) {
                 if (open_image) open_image(path);
                 else wxLaunchDefaultApplication(U(path));
             }
+            return;
+        }
+        case Action::Link: {
+            const auto link = ResolveNativeLink(hit.destination);
+            if (link.web) wxLaunchDefaultBrowser(link.target);
+            else if (!link.target.empty()) wxLaunchDefaultApplication(link.target);
             return;
         }
         case Action::Copy:
@@ -1315,7 +1344,8 @@ void NativeChatSurface::Context(wxContextMenuEvent& event) {
                                            : wxGetMousePosition();
     }
     const wxPoint point = CalcUnscrolledPosition(ScreenToClient(anchor));
-    if (HitAt(ScreenToClient(anchor)).item == selection_.item) {
+    const auto context_hit = HitAt(ScreenToClient(anchor));
+    if (context_hit.item == selection_.item) {
         const auto selected = SelectedText();
         if (!selected.empty()) {
             wxMenu menu;
@@ -1340,7 +1370,7 @@ void NativeChatSurface::Context(wxContextMenuEvent& event) {
         const bool editable = editing_enabled_ && item->kind == ChatItemKind::User
             && (!history_browser_ || transcript_ == live_transcript_)
             && item_index == transcript_->LastUserIndex() && edit;
-        std::wstring destination;
+        std::wstring destination = context_hit.action == Action::Link ? context_hit.destination : std::wstring{};
         for (size_t image = 0; image < row.images.size() && image < item->image_paths.size(); ++image) {
             if (row.images[image].Contains(point)) {
                 destination = U(item->image_paths[image]).ToStdWstring();

@@ -41,8 +41,13 @@ public:
 
 private:
     friend struct NativeGuiTestAccess;
-    enum class Action { None, Turn, Tool, Group, Copy, CopyTool, Edit, Rail, Earlier, Image };
-    struct Hit { size_t item = kNoChatItem; Action action = Action::None; size_t image = kNoChatItem; };
+    enum class Action { None, Turn, Tool, Group, Copy, CopyTool, Edit, Link, Rail, Earlier, Image };
+    struct Hit {
+        size_t item = kNoChatItem;
+        Action action = Action::None;
+        size_t image = kNoChatItem;
+        std::wstring destination;
+    };
     struct RailDash { size_t item; int content_top, content_end, y; };
     struct Fragment {
         wxString text;
@@ -115,6 +120,7 @@ private:
     int layout_width_ = 0;
     size_t hovered_ = kNoChatItem;
     Action hovered_action_ = Action::None;
+    std::wstring hovered_destination_;
     wxString empty_title_;
     wxFont body_, mono_, time_;
     std::vector<size_t> rows_;

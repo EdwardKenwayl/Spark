@@ -225,6 +225,8 @@ private:
     int scroll_y_ = 0;
     size_t hover_item_ = static_cast<size_t>(-1);
     HitArea::Type hover_type_ = HitArea::Type::None;
+    RECT hover_rect_{};
+    std::wstring hover_destination_;
     bool tracking_mouse_ = false;
     int activity_frame_ = 0;
     bool activity_visible_ = false;

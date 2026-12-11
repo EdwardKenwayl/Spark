@@ -72,4 +72,6 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
       - name: Run runtime tests
-        run: ctest --test-dir build --output-on-failure --parallel 1 --timeout 60
+        # The macOS runner has no Aqua desktop session. Keep deterministic
+        # core/native rendering tests while skipping window interaction tests.
+        run: ctest --test-dir build --output-on-failure --parallel 1 --timeout 60 -E '^spark_native_gui_tests$'
