@@ -17,6 +17,9 @@ struct NativeMarkdownLinks : wxClientData {
 NativeMarkdownLinks* MarkdownLinks(wxWindow* owner) {
     return static_cast<NativeMarkdownLinks*>(owner->GetClientObject());
 }
+const NativeMarkdownLinks* MarkdownLinks(const wxWindow* owner) {
+    return static_cast<const NativeMarkdownLinks*>(owner->GetClientObject());
+}
 }  // namespace
 
 void ui::ClearNativeMarkdownLinks(wxWindow* owner, size_t item) {
@@ -26,7 +29,7 @@ void ui::ClearNativeMarkdownLinks(wxWindow* owner, size_t item) {
     else links->items.erase(item);
 }
 
-std::wstring ui::NativeMarkdownLinkAt(wxWindow* owner, size_t item, int x, int y, int row_anchor_y) {
+std::wstring ui::NativeMarkdownLinkAt(const wxWindow* owner, size_t item, int x, int y, int row_anchor_y) {
     const auto* links = MarkdownLinks(owner);
     if (!links) return {};
     const auto found = links->items.find(item);
@@ -158,6 +161,7 @@ void NativeChatSurface::LayoutMarkdown(wxDC& dc, Row& row,
                 const auto& run = line.runs[index];
                 const auto font = font_for(run);
                 dc.SetFont(font);
+                const wxString text(run.text);
                 wxCoord text_height = 0, leading = 0;
                 dc.GetTextExtent("Ag", nullptr, &text_height, nullptr, &leading);
                 const int x = line_left + start_x;

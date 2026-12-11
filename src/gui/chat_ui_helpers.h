@@ -218,6 +218,6 @@ inline bool RevealFileInManager(HWND owner, const std::wstring& path) {
 
 // Native link metadata is owned by its wxWindow; no transcript or model state is involved.
 void ClearNativeMarkdownLinks(wxWindow* owner, size_t item = static_cast<size_t>(-1));
-std::wstring NativeMarkdownLinkAt(wxWindow* owner, size_t item, int x, int y, int row_anchor_y);
+std::wstring NativeMarkdownLinkAt(const wxWindow* owner, size_t item, int x, int y, int row_anchor_y);
 
 } }  // namespace spark::ui
