@@ -237,7 +237,11 @@ void ProviderEditor::ShowReasoningMenu(ModelRow& row) {
     ModelConfig built_in_model = model;
     built_in_model.capabilities.reasoning = true;
     built_in_model.capabilities.reasoning_efforts.clear();
-    reasoning_popup_efforts_ = ReasoningEffortOptions(built_in_model);
+    const auto inferred = EffectiveReasoningEfforts(built_in_model);
+    const auto selected = model.capabilities.reasoning
+        ? EffectiveReasoningEfforts(model) : std::vector<std::string>{};
+    reasoning_popup_efforts_ = !inferred.empty() ? inferred :
+        selected.empty() ? ReasoningEffortOptions(built_in_model) : selected;
     reasoning_popup_hover_effort_ = -1;
     reasoning_popup_hover_chip_ = -1;
     reasoning_popup_hover_reset_ = false;
@@ -316,7 +320,11 @@ void ProviderEditor::HandleReasoningPopupClick(POINT point) {
         ? EffectiveReasoningEfforts(current_model) : std::vector<std::string>{};
     if (PtInRect(&reasoning_popup_reset_rect_, point)) {
         capabilities.reasoning = true;
-        capabilities.reasoning_efforts.clear();
+        ModelConfig built_in_model = current_model;
+        built_in_model.capabilities.reasoning = true;
+        built_in_model.capabilities.reasoning_efforts.clear();
+        capabilities.reasoning_efforts = EffectiveReasoningEfforts(built_in_model).empty()
+            ? reasoning_popup_efforts_ : std::vector<std::string>{};
         capabilities.default_reasoning_effort.clear();
     } else {
         bool changed = false;

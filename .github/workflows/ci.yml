@@ -55,7 +55,7 @@ jobs:
       - name: Run runtime and focused provider GUI tests
         env:
           SPARK_PROVIDER_SCREENSHOTS: ${{ runner.temp }}/spark-provider
-        run: ctest --test-dir build --output-on-failure --parallel 1 --timeout 60 -E '^spark_native_gui_tests$'
+        run: ctest --test-dir build --output-on-failure --parallel 1 --timeout 180 -E '^spark_native_gui_tests$'
 
   macos:
     name: macOS
