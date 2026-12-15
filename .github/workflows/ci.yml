@@ -47,7 +47,7 @@ jobs:
       - name: Install build and headless GUI dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ninja-build libcurl4-openssl-dev libwxgtk3.2-dev libxcomposite-dev xvfb xauth
+          sudo apt-get install --no-install-recommends -y ninja-build libcurl4-openssl-dev libwxgtk3.2-dev libxcomposite-dev libxtst-dev xvfb xauth
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPARK_BUILD_TESTS=ON
       - name: Build
