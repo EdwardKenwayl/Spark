@@ -1237,6 +1237,17 @@ int main() {
               parsed_web_results[0].url == "https://example.com/guide?a=1" &&
               parsed_web_results[0].snippet == "A useful summary.",
           "web search parser decodes redirect URLs, entities, and snippets");
+    const auto bing_results = spark::ParseBingSearchResults(
+        R"(<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9ndWlkZQ&amp;ntb=1"><strong>OpenAI</strong> Docs</a></h2><p>Read &amp; learn.</p></li>
+           <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9ndWlkZQ&amp;ntb=1">Duplicate</a></h2></li>
+           <li class="b_algo"><h2><a href="https://example.org/result">Second result</a></h2><p>Another snippet.</p></li>
+           <li class="b_algo"><h2><a href="javascript:bad">Unsafe</a></h2></li>)",
+        5);
+    Check(bing_results.size() == 2 && bing_results[0].title == "OpenAI Docs" &&
+              bing_results[0].url == "https://example.com/guide" &&
+              bing_results[0].snippet == "Read & learn." &&
+              bing_results[1].url == "https://example.org/result",
+          "Bing fallback decodes destination links and filters duplicate or unsafe results");
     const auto yahoo_results = spark::ParseYahooSearchResults(
         R"(<ol><li><a href="https://example.com/nav">Navigation</a></li></ol>
            <div id="web"><h2>Web</h2><ol><li><a href="https://example.com/mod?a=1&amp;b=2" rel="noreferrer">Metro &amp; Mods</a><div>Frame <strong>generation</strong>.</div><em>example.com</em></li>

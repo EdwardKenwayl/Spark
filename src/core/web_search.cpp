@@ -14,7 +14,7 @@ namespace {
 
 constexpr size_t kMaximumQueryBytes = 512;
 constexpr size_t kMaximumSearchResults = 10;
-constexpr int kSearchTimeoutSeconds = 8;
+constexpr int kSearchTimeoutSeconds = 12;
 constexpr size_t kMaximumSearchResponseBytes = 2 * 1024 * 1024;
 
 struct HtmlElement {
@@ -269,6 +269,52 @@ std::string PercentEncodeQuery(std::string_view query) {
     return encoded;
 }
 
+std::string DecodeBase64Url(std::string_view value) {
+    std::string decoded;
+    uint32_t accumulator = 0;
+    int bits = -8;
+    for (const unsigned char character : value) {
+        uint32_t digit = 0;
+        if (character >= 'A' && character <= 'Z') digit = character - 'A';
+        else if (character >= 'a' && character <= 'z') digit = character - 'a' + 26;
+        else if (character >= '0' && character <= '9') digit = character - '0' + 52;
+        else if (character == '-') digit = 62;
+        else if (character == '_') digit = 63;
+        else if (character == '=') break;
+        else return {};
+        accumulator = (accumulator << 6) | digit;
+        bits += 6;
+        if (bits >= 0) {
+            decoded.push_back(static_cast<char>((accumulator >> bits) & 0xff));
+            bits -= 8;
+        }
+    }
+    return decoded;
+}
+
+std::string ResolveBingResultUrl(std::string href) {
+    href = DecodeHtml(href);
+    size_t parameter = href.find('?');
+    if (parameter != std::string::npos) {
+        while (parameter < href.size()) {
+            const size_t begin = parameter + 1;
+            const size_t end = href.find('&', begin);
+            const std::string_view part(href.data() + begin,
+                                        (end == std::string::npos ? href.size() : end) - begin);
+            if (part.rfind("u=a1", 0) == 0) {
+                const std::string destination = DecodeBase64Url(part.substr(4));
+                if (destination.rfind("http://", 0) == 0 || destination.rfind("https://", 0) == 0) {
+                    return destination;
+                }
+            }
+            if (end == std::string::npos) break;
+            parameter = end;
+        }
+    }
+    if (href.rfind("http://", 0) == 0 || href.rfind("https://", 0) == 0) return href;
+    return {};
+}
+
 std::vector<WebSearchResult> ParseBraveApiResults(std::string_view body, size_t max_results) {
     std::vector<WebSearchResult> results;
     const auto response = nlohmann::json::parse(body, nullptr, false);
@@ -319,6 +365,46 @@ std::vector<WebSearchResult> ParseDuckDuckGoSearchResults(std::string_view html,
         const bool duplicate = std::any_of(results.begin(), results.end(),
                                            [&](const WebSearchResult& item) { return item.url == url; });
         if (!duplicate) results.push_back({title, url, snippet});
+    }
+    return results;
+}
+
+std::vector<WebSearchResult> ParseBingSearchResults(std::string_view html, size_t max_results) {
+    std::vector<WebSearchResult> results;
+    max_results = std::min(max_results, kMaximumSearchResults);
+    size_t cursor = 0;
+    while (results.size() < max_results) {
+        HtmlElement card;
+        if (!FindElement(html, "b_algo", cursor, html.size(), &card)) break;
+        cursor = card.close_end + 1;
+        const std::string_view content = html.substr(card.open_end + 1, card.content_end - card.open_end - 1);
+        const size_t heading = content.find("<h2");
+        if (heading == std::string_view::npos) continue;
+        const size_t heading_end = content.find("</h2>", heading);
+        const size_t anchor = content.find("<a ", heading);
+        const size_t anchor_end = anchor == std::string_view::npos ? anchor : content.find('>', anchor);
+        const size_t anchor_close = anchor_end == std::string_view::npos
+            ? anchor_end : content.find("</a>", anchor_end);
+        if (heading_end == std::string_view::npos || anchor == std::string_view::npos ||
+            anchor_end == std::string_view::npos || anchor_close == std::string_view::npos ||
+            anchor_close > heading_end) continue;
+        const std::string title = CleanHtmlText(content.substr(anchor_end + 1, anchor_close - anchor_end - 1));
+        const std::string url = ResolveBingResultUrl(Attribute(content.substr(anchor, anchor_end - anchor + 1), "href"));
+        if (title.empty() || url.empty() ||
+            std::any_of(results.begin(), results.end(),
+                        [&](const WebSearchResult& item) { return item.url == url; })) continue;
+
+        std::string snippet;
+        const size_t paragraph = content.find("<p", anchor_close + 4);
+        if (paragraph != std::string_view::npos) {
+            const size_t paragraph_end = content.find('>', paragraph);
+            const size_t paragraph_close = paragraph_end == std::string_view::npos
+                ? paragraph_end : content.find("</p>", paragraph_end);
+            if (paragraph_close != std::string_view::npos) {
+                snippet = CleanHtmlText(content.substr(paragraph_end + 1, paragraph_close - paragraph_end - 1));
+            }
+        }
+        results.push_back({title, url, snippet});
     }
     return results;
 }
@@ -381,6 +467,7 @@ Result<std::string> SearchWeb(const std::string& query, size_t max_results, Canc
     };
     constexpr Source sources[] = {
         {"Brave Search API", "https://api.search.brave.com/res/v1/web/search?q=", ParseBraveApiResults, {}},
+        {"Bing", "https://www.bing.com/search?q=", ParseBingSearchResults, {}},
         {"DuckDuckGo", "https://html.duckduckgo.com/html/?q=", ParseDuckDuckGoSearchResults, "no-results"},
         {"Yahoo! JAPAN", "https://search.yahoo.co.jp/search?p=", ParseYahooSearchResults, {}},
     };

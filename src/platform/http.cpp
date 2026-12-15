@@ -324,8 +324,8 @@ Result<HttpResponse> AttemptHttpRequest(const HttpRequest& request, const Stream
         if (deadline_reached) {
             const uint64_t waited_seconds = std::max<uint64_t>(1, header_elapsed / 1000);
             return Result<HttpResponse>::Failure(
-                "等待模型开始响应超时（已等待 " + std::to_string(waited_seconds) +
-                " 秒，WinHTTP 12002）：供应商没有返回任何数据，请检查网络连接或该供应商的服务状态。");
+                "等待服务器响应超时（已等待 " + std::to_string(waited_seconds) +
+                " 秒，WinHTTP 12002）：目标服务没有按时返回响应，请检查网络连接、代理设置或服务状态。");
         }
         return Result<HttpResponse>::Failure("HTTP request failed: " + failure);
     }
@@ -353,8 +353,8 @@ Result<HttpResponse> AttemptHttpRequest(const HttpRequest& request, const Stream
             // Retrying does not help a provider that is merely slow, so the
             // request stays non-retryable and the reason stays diagnosable.
             return Result<HttpResponse>::Failure(
-                "等待模型开始响应超时（已等待 " + std::to_string(waited_seconds) +
-                " 秒，WinHTTP 12002）：供应商没有返回任何数据，请检查网络连接或该供应商的服务状态。");
+                "等待服务器响应超时（已等待 " + std::to_string(waited_seconds) +
+                " 秒，WinHTTP 12002）：目标服务没有按时返回响应，请检查网络连接、代理设置或服务状态。");
         }
         *retryable = IsRetryableHttpError(header_error);
         return Result<HttpResponse>::Failure("HTTP request failed: " + FormatWin32Error(header_error));
