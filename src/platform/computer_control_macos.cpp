@@ -54,7 +54,7 @@ CGKeyCode KeyCode(std::string name) {
 
 CGEventRef MouseEvent(CGEventSourceRef source, CGEventType type, CGPoint point,
                       const std::string& button) {
-    CGEventMouseButton mouse_button = kCGMouseButtonLeft;
+    CGMouseButton mouse_button = kCGMouseButtonLeft;
     if (button == "right") mouse_button = kCGMouseButtonRight;
     else if (button == "middle") mouse_button = kCGMouseButtonCenter;
     return CGEventCreateMouseEvent(source, type, point, mouse_button);
