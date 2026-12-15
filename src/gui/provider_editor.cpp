@@ -234,17 +234,10 @@ void ProviderEditor::ShowReasoningMenu(ModelRow& row) {
     reasoning_popup_row_ = static_cast<int>(&row - rows_.data());
     ModelConfig model = row.model;
     model.id = Trim(WideToUtf8(ReadWindowText(row.id)));
-    const std::vector<std::string> configured = model.capabilities.reasoning
-        ? EffectiveReasoningEfforts(model) : std::vector<std::string>{};
     ModelConfig built_in_model = model;
     built_in_model.capabilities.reasoning = true;
     built_in_model.capabilities.reasoning_efforts.clear();
-    reasoning_popup_efforts_ = EffectiveReasoningEfforts(built_in_model);
-    if (reasoning_popup_efforts_.empty()) {
-        for (const char* effort : kReasoningEfforts)
-            if (std::find(configured.begin(), configured.end(), effort) != configured.end())
-                reasoning_popup_efforts_.push_back(effort);
-    }
+    reasoning_popup_efforts_ = ReasoningEffortOptions(built_in_model);
     reasoning_popup_hover_effort_ = -1;
     reasoning_popup_hover_chip_ = -1;
     reasoning_popup_hover_reset_ = false;

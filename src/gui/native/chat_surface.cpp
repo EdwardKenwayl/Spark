@@ -268,10 +268,7 @@ NativeChatSurface::NativeChatSurface(wxWindow* parent)
         if (selecting_ && !HasCapture()) CaptureMouse();
         Refresh(false);
     });
-    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) {
-        selecting_ = false;
-        selection_ = {};
-    });
+    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { selecting_ = false; });
     Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
         if (selecting_ && event.LeftIsDown()) {
             const auto offset = event.GetPosition() - selection_down_;
@@ -454,9 +451,6 @@ void NativeChatSurface::Changed() {
         markdown_.clear();
         row_cache_.clear();
         ui::ClearNativeMarkdownLinks(this);
-        selection_ = {};
-        selecting_ = false;
-        if (HasCapture()) ReleaseMouse();
         ResetThumbnails();
     }
     dirty_ = true;
@@ -567,12 +561,7 @@ void NativeChatSurface::Reflow(wxDC& dc) {
     activity_item_ = activity_status_ = kNoChatItem;
     earlier_bounds_ = {};
     dirty_ = false;
-    if (layout_width_ != GetClientSize().x) {
-        row_cache_.clear();
-        selection_ = {};
-        selecting_ = false;
-        if (HasCapture()) ReleaseMouse();
-    }
+    if (layout_width_ != GetClientSize().x) row_cache_.clear();
     layout_width_ = GetClientSize().x;
     const int available_left = std::min(FromDIP(46), layout_width_ / 4);
     const int available = std::max(1, layout_width_ - available_left - std::min(FromDIP(22), layout_width_ / 4));
@@ -1247,12 +1236,6 @@ void NativeChatSurface::Click(wxMouseEvent& event) {
             }
             return;
         }
-        case Action::Link: {
-            const auto link = ResolveNativeLink(hit.destination);
-            if (link.web) wxLaunchDefaultBrowser(link.target);
-            else if (!link.target.empty()) wxLaunchDefaultApplication(link.target);
-            return;
-        }
         case Action::Copy:
         case Action::CopyTool: Copy(hit.item); return;
         case Action::Edit:
@@ -1260,6 +1243,12 @@ void NativeChatSurface::Click(wxMouseEvent& event) {
                 hit.item == transcript_->LastUserIndex())
                 edit(hit.item);
             return;
+        case Action::Link: {
+            const auto link = ResolveNativeLink(hit.destination);
+            if (link.web) wxLaunchDefaultBrowser(link.target);
+            else if (!link.target.empty()) wxLaunchDefaultApplication(link.target);
+            return;
+        }
         case Action::Turn: transcript_->ToggleTurnStatus(hit.item); break;
         case Action::Tool: transcript_->ToggleTool(hit.item); break;
         case Action::Group: transcript_->ToggleToolGroup(hit.item); break;
@@ -1345,7 +1334,7 @@ void NativeChatSurface::Context(wxContextMenuEvent& event) {
     }
     const wxPoint point = CalcUnscrolledPosition(ScreenToClient(anchor));
     const auto context_hit = HitAt(ScreenToClient(anchor));
-    if (context_hit.item == selection_.item) {
+    if (context_hit.item == selection_.item && context_hit.action != Action::Link) {
         const auto selected = SelectedText();
         if (!selected.empty()) {
             wxMenu menu;

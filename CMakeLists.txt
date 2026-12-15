@@ -4,7 +4,7 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(Spark VERSION 0.1.0 LANGUAGES C CXX)
+project(Spark VERSION 0.2.0 LANGUAGES C CXX)
 
 option(SPARK_BUILD_TESTS "Build standalone agent tests" ON)
 option(SPARK_WIN7_COMPAT_PROBE "Build the Windows 7 compatibility probe" ON)
@@ -169,6 +169,7 @@ add_library(spark_core STATIC
     src/core/web_search.cpp
     src/core/tool_scan.cpp
     src/core/tool_process.cpp
+    src/core/computer_use.cpp
     src/core/mcp.cpp
     src/core/subagents.cpp
     src/core/agent.cpp
@@ -187,10 +188,22 @@ endif()
 
 target_link_libraries(spark_core PUBLIC spark_provider)
 if(WIN32)
-    target_sources(spark_core PRIVATE src/platform/window_text.cpp src/platform/child_process_windows.cpp)
-    target_link_libraries(spark_core PUBLIC comctl32 shell32 ole32 advapi32 user32)
+    target_sources(spark_core PRIVATE src/platform/window_text.cpp src/platform/child_process_windows.cpp
+        src/platform/computer_control_windows.cpp)
+    target_link_libraries(spark_core PUBLIC comctl32 shell32 ole32 advapi32 user32 gdi32)
+elseif(APPLE)
+    target_sources(spark_core PRIVATE src/platform/computer_control_macos.cpp)
+    target_link_libraries(spark_core PUBLIC "-framework ApplicationServices" "-framework CoreGraphics")
 else()
     target_sources(spark_core PRIVATE src/platform/child_process_posix.cpp)
+    find_package(X11 REQUIRED)
+    find_library(SPARK_XTST_LIBRARY NAMES Xtst)
+    if(NOT SPARK_XTST_LIBRARY)
+        message(FATAL_ERROR "The XTest development library (libXtst) is required for computer-use.")
+    endif()
+    target_sources(spark_core PRIVATE src/platform/computer_control_x11.cpp)
+    target_include_directories(spark_core PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(spark_core PUBLIC ${X11_LIBRARIES} ${SPARK_XTST_LIBRARY})
 endif()
 
 add_library(spark_transcript STATIC src/gui/transcript.cpp src/gui/session_loader.cpp src/gui/completion_notice.cpp

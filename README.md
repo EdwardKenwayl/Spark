@@ -59,6 +59,8 @@ API keys can be plaintext or environment-variable references.
   persistent goals and plan mode.
 - MCP clients, Skills and project `AGENTS.md` rules; subagents can use different
   configured models. `SparkMCP.exe` lets other agents manage Spark chats.
+- Built-in computer use can inspect and control the desktop with approval. It
+  requires an image-capable model; Linux currently requires an X11 session.
 - Ten interface languages with system-language detection and English fallback.
 
 Images attach only to the message being sent. Window snapshots can be previewed
@@ -134,7 +136,7 @@ target system; host tests alone cannot establish XP compatibility.
 ### Linux and macOS
 
 On Debian/Ubuntu, install `build-essential`, `cmake`, `libcurl4-openssl-dev`,
-`libwxgtk3.2-dev`, `libxcomposite-dev` and `xvfb`.
+`libwxgtk3.2-dev`, `libxcomposite-dev`, `libxtst-dev` and `xvfb`.
 On macOS, install Apple Command Line Tools, CMake and wxWidgets 3.2.
 The dependency helper can build wxWidgets from a local source directory:
 

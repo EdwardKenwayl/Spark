@@ -46,6 +46,7 @@ API 密钥可填写明文或环境变量引用。
 - 本地文件与命令工具、网页搜索、自动上下文压缩、持续目标和计划模式。
 - MCP 客户端、Skills 和项目 `AGENTS.md` 规则；子智能体可使用不同的已配置模型。
   其他智能体可通过 `SparkMCP.exe` 管理 Spark 会话。
+- 内置电脑操作可在获得授权后查看并控制桌面，需要支持图片的模型；Linux 目前要求使用 X11 会话。
 - 十种界面语言，支持跟随系统语言，无法匹配时使用英语。
 
 图片只附加到本次发送的消息。窗口快照可在发送前预览和移除，后台截图取决于系统支持及授权，
@@ -109,7 +110,7 @@ Get-Help ./scripts/build-xp.ps1 -Detailed
 ### Linux 和 macOS
 
 Debian/Ubuntu 需要安装 `build-essential`、`cmake`、`libcurl4-openssl-dev`、
-`libwxgtk3.2-dev`、`libxcomposite-dev` 和 `xvfb`。
+`libwxgtk3.2-dev`、`libxcomposite-dev`、`libxtst-dev` 和 `xvfb`。
 macOS 需要 Apple Command Line Tools、CMake 和 wxWidgets 3.2，
 依赖脚本可从本地源码构建 wxWidgets：
 

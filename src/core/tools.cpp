@@ -1,4 +1,5 @@
 #include "core/tools.h"
+#include "core/computer_use.h"
 #include "core/tool_process.h"
 #include "core/tool_scan.h"
 #include "core/web_search.h"
@@ -51,6 +52,43 @@ ToolRegistry::ToolRegistry() {
     add("view_image", "Read an image file for a vision-capable model. The image is sent by reference and size-limited.",
         {{"type", "object"}, {"properties", {{"path", {{"type", "string"}, {"description", "Image path relative to the workspace."}}}}},
          {"required", nlohmann::json::array({"path"})}});
+    add("computer_use",
+        "Observe and control the current desktop. Coordinates refer to the latest screenshot returned by this tool. "
+        "Use observe first, then send a short sequence of actions and inspect the returned screenshot. "
+        "Actions: observe; move/click/double_click/scroll with x and y (scroll deltas use 120 units per notch); "
+        "drag with a path of points; keypress with key names; type with UTF-8 text; wait with duration_ms. "
+        "The entire action batch requires one user approval unless command approval is set to allow.",
+        [] {
+            const nlohmann::json point = {
+                {"type", "object"},
+                {"properties", {
+                    {"x", {{"type", "integer"}, {"minimum", 0}}},
+                    {"y", {{"type", "integer"}, {"minimum", 0}}}}},
+                {"required", nlohmann::json::array({"x", "y"})}};
+            const nlohmann::json action = {
+                {"type", "object"},
+                {"properties", {
+                    {"type", {{"type", "string"}, {"enum", nlohmann::json::array(
+                        {"observe", "screenshot", "move", "click", "double_click", "scroll", "drag",
+                         "keypress", "type", "wait"})}}},
+                    {"x", {{"type", "integer"}, {"minimum", 0}}},
+                    {"y", {{"type", "integer"}, {"minimum", 0}}},
+                    {"button", {{"type", "string"}, {"enum", nlohmann::json::array(
+                        {"left", "right", "middle", "back", "forward"})}}},
+                    {"scroll_x", {{"type", "integer"}, {"minimum", -2400}, {"maximum", 2400}}},
+                    {"scroll_y", {{"type", "integer"}, {"minimum", -2400}, {"maximum", 2400}}},
+                    {"path", {{"type", "array"}, {"minItems", 2}, {"maxItems", 64}, {"items", point}}},
+                    {"keys", {{"type", "array"}, {"minItems", 1}, {"maxItems", 8},
+                              {"items", {{"type", "string"}}}}},
+                    {"text", {{"type", "string"}, {"maxLength", 8192}}},
+                    {"duration_ms", {{"type", "integer"}, {"minimum", 0}, {"maximum", 5000}}}}},
+                {"required", nlohmann::json::array({"type"})}};
+            return nlohmann::json{
+                {"type", "object"},
+                {"properties", {{"actions", {{"type", "array"}, {"minItems", 1},
+                                              {"maxItems", 32}, {"items", action}}}}},
+                {"required", nlohmann::json::array({"actions"})}};
+        }());
     add("search_text", "Search workspace text with binary, size, match and time limits.",
         {{"type", "object"}, {"properties", {
             {"query", {{"type", "string"}}}, {"path", {{"type", "string"}}},
@@ -125,6 +163,8 @@ ToolExecutionResult ToolRegistry::Execute(const std::string& name, const std::st
         result.ok = true;
         return result;
     }
+    if (name == "computer_use")
+        return ExecuteComputerUse(arguments_json, context);
     if (name == "list_files" || name == "search_text") {
         const std::string path = WorkspacePath(context, StringArgument(arguments, "path", "."));
         if (!EnsurePathAllowed(context, path, false, &error)) return fail(error);

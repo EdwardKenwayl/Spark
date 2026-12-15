@@ -191,6 +191,22 @@ int main() {
           "automatic selection and the exported catalog share the built-in application default");
     Check(!spark::ResolveSubAgentSelection(reasoning_config, {"test", "deepseek-v4.1-flash", "ultra"}).ok,
           "an explicitly unsupported effort is rejected rather than advertised as a real level");
+    spark::ModelConfig astra;
+    astra.id = "gpt-6.3-astra";
+    Check(spark::EffectiveReasoningEfforts(astra) ==
+              std::vector<std::string>{"low", "medium", "high", "xhigh", "max"} &&
+              spark::EffectiveDefaultReasoningEffort(astra) == "medium",
+          "GPT-6.3 Astra exposes its supported reasoning efforts and Spark default");
+    spark::ModelConfig custom;
+    custom.id = "custom-reasoning-model";
+    custom.capabilities.reasoning_efforts = {"auto"};
+    Check(spark::EffectiveReasoningEfforts(custom).empty() &&
+              spark::ReasoningEffortOptions(custom) ==
+                  std::vector<std::string>{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+          "custom models expose configurable candidate efforts without treating auto as an effort");
+    custom.capabilities.reasoning_efforts = {"high", "xhigh"};
+    Check(spark::EffectiveReasoningEfforts(custom) == std::vector<std::string>{"high", "xhigh"},
+          "custom models send only the reasoning efforts configured for that model");
     reasoning["providers"]["test"]["models"] = {{{"id", "gpt-6-sol"}}};
     reasoning["active"] = {{"provider", "test"}, {"model", "gpt-6-sol"}, {"reasoning_effort", ""}};
     auto resolved = spark::ConfigFromJson(reasoning, path);

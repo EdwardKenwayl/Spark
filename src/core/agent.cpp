@@ -297,6 +297,7 @@ Result<ToolExecutionResult> Agent::ExecuteTool(const ToolCall& call, const Appro
     context.cancellation = cancellation;
     context.secrets = CollectConfiguredSecrets(config_);
     context.shell = config_.ui.shell;
+    context.artifact_directory = AbsolutePath(config_.storage.data_dir, GetExecutableDirectory());
     context.allow_network = config_.permissions.allow_network;
     return Result<ToolExecutionResult>::Success(tools_.Execute(call.name, call.arguments_json, context));
 }
@@ -329,7 +330,17 @@ Result<void> Agent::RunTurn(const std::string& user_text, const ApprovalCallback
     std::vector<ToolDefinition> definitions = tools_.Definitions();
     if (!model->capabilities.images) {
         definitions.erase(std::remove_if(definitions.begin(), definitions.end(),
-                                         [](const ToolDefinition& definition) { return definition.name == "view_image"; }),
+                                         [](const ToolDefinition& definition) {
+                                             return definition.name == "view_image" ||
+                                                    definition.name == "computer_use";
+                                         }),
+                          definitions.end());
+    }
+    if (config_.workspace.command_approval == "deny") {
+        definitions.erase(std::remove_if(definitions.begin(), definitions.end(),
+                                         [](const ToolDefinition& definition) {
+                                             return definition.name == "computer_use";
+                                         }),
                           definitions.end());
     }
     if (!config_.permissions.allow_network) {

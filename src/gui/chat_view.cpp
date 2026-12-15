@@ -2590,9 +2590,6 @@ void ChatView::ReleaseBackBuffer() {
 void ChatView::InvalidateItemHeight(size_t index) {
     heights_dirty_ = true;
     hit_areas_dirty_ = true;
-    if (selection_layout_ != nullptr &&
-        (selection_layout_->dragging || selection_layout_->selection.HasText()))
-        ResetSelection();
     if (layout_cache_ != nullptr) {
         if (index == static_cast<size_t>(-1) ||
             (index < items_.size() && (items_[index].kind == ChatItemKind::Tool ||

@@ -19,6 +19,7 @@ struct ToolContext {
     CancellationToken* cancellation = nullptr;
     std::vector<std::string> secrets;
     std::string shell = UiConfig{}.shell;
+    std::string artifact_directory;
     bool allow_network = false;
 };
 

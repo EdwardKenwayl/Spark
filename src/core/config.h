@@ -158,6 +158,7 @@ void ApplyPermissionMode(AppConfig* config, const std::string& mode);
 const ProviderConfig* FindProvider(const AppConfig& config, const std::string& provider_id);
 const ModelConfig* FindModel(const ProviderConfig& provider, const std::string& model_id);
 std::vector<std::string> EffectiveReasoningEfforts(const ModelConfig& model);
+std::vector<std::string> ReasoningEffortOptions(const ModelConfig& model);
 std::string EffectiveDefaultReasoningEffort(const ModelConfig& model);
 std::string FindConfiguredApiKey(const AppConfig& config);
 std::vector<std::string> CollectConfiguredSecrets(const AppConfig& config);

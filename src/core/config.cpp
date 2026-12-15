@@ -760,6 +760,7 @@ std::vector<std::string> EffectiveReasoningEfforts(const ModelConfig& model) {
         {"gpt-5.6", {"low", "medium", "high", "xhigh", "max"}},
         {"gpt-5-codex", {"low", "medium", "high"}},
         {"gpt-5", {"minimal", "low", "medium", "high"}},
+        {"gpt-6.3-astra", {"low", "medium", "high", "xhigh", "max"}},
         {"gpt-6-astra", {"low", "medium", "high", "xhigh", "max", "ultra"}},
         {"gpt-6.1-sol", {"low", "medium", "high", "xhigh", "max", "ultra"}},
         {"gpt-6-sol", {"none", "low", "medium", "high", "xhigh", "max", "ultra"}},
@@ -816,7 +817,22 @@ std::vector<std::string> EffectiveReasoningEfforts(const ModelConfig& model) {
         }
         return filtered.empty() ? efforts : filtered;
     }
-    return model.capabilities.reasoning_efforts;
+    std::vector<std::string> configured;
+    for (const std::string& effort : model.capabilities.reasoning_efforts) {
+        if (effort.empty() || LowerAscii(Trim(effort)) == "auto" ||
+            std::find(configured.begin(), configured.end(), effort) != configured.end()) continue;
+        configured.push_back(effort);
+    }
+    return configured;
+}
+
+std::vector<std::string> ReasoningEffortOptions(const ModelConfig& model) {
+    ModelConfig inferred = model;
+    inferred.capabilities.reasoning = true;
+    inferred.capabilities.reasoning_efforts.clear();
+    const auto known = EffectiveReasoningEfforts(inferred);
+    if (!known.empty()) return known;
+    return {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"};
 }
 
 std::string EffectiveDefaultReasoningEffort(const ModelConfig& model) {
@@ -837,6 +853,7 @@ std::string EffectiveDefaultReasoningEffort(const ModelConfig& model) {
         {"gpt-5.4-mini", "medium"}, {"gpt-5.4", "medium"},
         {"gpt-5.5", "medium"}, {"gpt-5.6-sol", "low"}, {"gpt-5.6-terra", "medium"},
         {"gpt-5.6-luna", "medium"}, {"gpt-5.6", "medium"},
+        {"gpt-6.3-astra", "medium"},
         {"gpt-6.1-sol", "medium"}, {"gpt-6-sol", "medium"}, {"gpt-6-luna", "medium"},
         {"gpt-6-astra", "medium"}, {"gpt-oss", "high"},
         {"gpt-5", "medium"},

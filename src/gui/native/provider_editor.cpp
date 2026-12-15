@@ -807,8 +807,9 @@ void NativeProviderEditor::ShowReasoningMenu(size_t index) {
     ModelConfig built_in = current;
     built_in.capabilities.reasoning = true;
     built_in.capabilities.reasoning_efforts.clear();
-    auto available = EffectiveReasoningEfforts(built_in);
-    const bool has_built_in = !available.empty();
+    const auto inferred = EffectiveReasoningEfforts(built_in);
+    const bool has_built_in = !inferred.empty();
+    auto available = has_built_in ? inferred : ReasoningEffortOptions(built_in);
     if (available.empty()) available = selected;
     const wxPoint screen = row.reasoning->ClientToScreen(wxPoint(0, row.reasoning->GetSize().y));
     NativeReasoningPopupState state;

@@ -66,25 +66,19 @@ inline bool HasFileExtension(std::wstring_view value) {
     return true;
 }
 
-// Finds paths in rendered text without changing the transcript. Markdown links
-// still provide their explicit destination; this is for plain paths and file
-// citations rendered as inline code.
 inline std::vector<FilePathCandidate> FindFilePathCandidates(std::wstring_view text, bool allow_bare_filename) {
     std::vector<FilePathCandidate> result;
     for (size_t start = 0; start < text.size(); ++start) {
-        if (!IsPathStart(text, start) &&
-            !(allow_bare_filename && (start == 0 || text[start - 1] == L' ') &&
-              text.find(L'.', start) != std::wstring_view::npos))
+        const bool rooted = IsPathStart(text, start);
+        if (!rooted && !(allow_bare_filename && (start == 0 || text[start - 1] == L' ') &&
+                         text.find(L'.', start) != std::wstring_view::npos))
             continue;
         size_t end = start;
         bool extension = false;
         while (end < text.size()) {
             const wchar_t c = text[end];
             if (IsPathTerminator(c)) break;
-            if (c == L' ') {
-                if (extension) break;
-                if (!IsPathStart(text, start)) break;
-            }
+            if (c == L' ' && (extension || !rooted)) break;
             ++end;
             extension = HasFileExtension(text.substr(start, end - start));
         }
@@ -92,15 +86,10 @@ inline std::vector<FilePathCandidate> FindFilePathCandidates(std::wstring_view t
                                text[end - 1] == L')' || text[end - 1] == L']' || text[end - 1] == L'}'))
             --end;
         const auto candidate = text.substr(start, end - start);
-        if (candidate.empty() || (!IsPathStart(text, start) &&
-                                  (!allow_bare_filename || !HasFileExtension(candidate))) ||
-            (!IsPathStart(text, start) && candidate.find_first_of(L"\\/") == std::wstring_view::npos))
+        if (candidate.empty() ||
+            (!rooted && (!allow_bare_filename || !HasFileExtension(candidate))))
             continue;
-        const bool duplicate = std::any_of(result.begin(), result.end(), [&](const auto& found) {
-            return found.offset == start && found.length == candidate.size();
-        });
-        if (!duplicate)
-            result.push_back({start, candidate.size(), std::wstring(candidate)});
+        result.push_back({start, candidate.size(), std::wstring(candidate)});
         start = end > start ? end - 1 : start;
     }
     return result;
@@ -218,6 +207,6 @@ inline bool RevealFileInManager(HWND owner, const std::wstring& path) {
 
 // Native link metadata is owned by its wxWindow; no transcript or model state is involved.
 void ClearNativeMarkdownLinks(wxWindow* owner, size_t item = static_cast<size_t>(-1));
-std::wstring NativeMarkdownLinkAt(const wxWindow* owner, size_t item, int x, int y, int row_anchor_y);
+std::wstring NativeMarkdownLinkAt(wxWindow* owner, size_t item, int x, int y, int row_anchor_y);
 
 } }  // namespace spark::ui
