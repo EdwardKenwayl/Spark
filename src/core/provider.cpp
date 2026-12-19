@@ -801,8 +801,14 @@ public:
         size_t replayed_reasoning = 0;
         size_t replayed_reasoning_bytes = 0;
         const auto prepared_messages = PrepareProviderMessages(request.messages);
+        std::vector<nlohmann::json> deferred_tool_images;
+        const auto flush_tool_images = [&] {
+            for (auto& image : deferred_tool_images) payload["input"].push_back(std::move(image));
+            deferred_tool_images.clear();
+        };
         for (size_t message_index = 0; message_index < prepared_messages.size(); ++message_index) {
             const ChatMessage& message = prepared_messages[message_index];
+            if (message.role != MessageRole::Tool) flush_tool_images();
             if (message.role == MessageRole::System) {
                 if (message_index == 0 && !instructions_in_input) {
                     instructions = message.content;
@@ -814,9 +820,9 @@ public:
             } else if (message.role == MessageRole::Tool) {
                 payload["input"].push_back({{"type", "function_call_output"}, {"call_id", message.tool_call_id}, {"output", message.content}});
                 if (!message.image_paths.empty()) {
-                    payload["input"].push_back({{"type", "message"},
-                                                {"role", "user"},
-                                                {"content", ResponseImageContent(message)}});
+                    deferred_tool_images.push_back({{"type", "message"},
+                                                    {"role", "user"},
+                                                    {"content", ResponseImageContent(message)}});
                 }
             } else if (message.role == MessageRole::Assistant) {
                 const bool replay_reasoning = !message.reasoning_items.empty() || !message.reasoning_text.empty();
@@ -870,6 +876,7 @@ public:
                 });
             }
         }
+        flush_tool_images();
         if (!instructions.empty()) payload["instructions"] = instructions;
         if (request.model->capabilities.tool_calls && !request.tools.empty()) {
             payload["tools"] = nlohmann::json::array();

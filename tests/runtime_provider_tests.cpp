@@ -193,6 +193,79 @@ void ResponsesToolFollowUp(const std::string& model_id, bool cached_instructions
     Check(paired, "tool results serialize with their original call id");
 }
 
+void ResponsesToolImageOutputsStayTogether(const std::string& image) {
+    Server server([](Server::Connection& connection, size_t) {
+        const auto body = Json{
+            {"status", "completed"},
+            {"output", Json::array({{{"type", "message"}, {"role", "assistant"},
+                {"content", Json::array({{{"type", "output_text"}, {"text", "Done"}}})}}})},
+        }.dump();
+        connection.Send(Server::Headers(200, body.size(), "Content-Type: application/json\r\n") + body);
+    });
+    ProviderConfig provider;
+    provider.protocol = "responses";
+    provider.base_url = server.Url("/v1");
+    ModelConfig model;
+    model.id = "fixture-model";
+    model.capabilities.streaming = false;
+    ProviderRequest request;
+    request.provider = &provider;
+    request.model = &model;
+
+    ChatMessage assistant;
+    assistant.role = MessageRole::Assistant;
+    for (const auto& [id, name] : {std::pair{"call-image-1", "view_image"},
+                                   std::pair{"call-image-2", "view_image"},
+                                   std::pair{"call-command", "run_command"}}) {
+        ToolCall call;
+        call.id = id;
+        call.name = name;
+        call.arguments_json = "{}";
+        assistant.tool_calls.push_back(std::move(call));
+    }
+    request.messages.push_back(std::move(assistant));
+    for (const auto& [id, content] : {std::pair{"call-image-1", "first image result"},
+                                      std::pair{"call-image-2", "second image result"},
+                                      std::pair{"call-command", "command result"}}) {
+        ChatMessage result;
+        result.role = MessageRole::Tool;
+        result.tool_call_id = id;
+        result.content = content;
+        if (std::string_view(id).rfind("call-image-", 0) == 0) result.image_paths.push_back(image);
+        request.messages.push_back(std::move(result));
+    }
+
+    const auto reply = CreateProviderAdapter(provider.protocol)->Complete(request, {}, nullptr);
+    Check(reply.ok, "Responses accepts a tool group with image results");
+    const auto requests = server.Requests();
+    Check(requests.size() == 1, "image tool-result fixture sends one Responses request");
+    if (requests.size() != 1) return;
+    const auto input = Json::parse(requests.front().body)["input"];
+    Check(input.size() == 8, "all tool outputs precede the two attached image messages");
+    if (input.size() != 8) return;
+    const std::vector<std::string> call_ids = {
+        "call-image-1", "call-image-2", "call-command",
+    };
+    for (size_t index = 0; index < call_ids.size(); ++index) {
+        Check(input[index].value("type", "") == "function_call",
+              "Responses emits the complete tool-call group first");
+        Check(input[index + 3].value("type", "") == "function_call_output" &&
+                  input[index + 3].value("call_id", "") == call_ids[index],
+              "Responses emits each matching tool output contiguously before image messages");
+    }
+    for (size_t index = 6; index < 8; ++index) {
+        bool has_image = false;
+        if (input[index].contains("content") && input[index]["content"].is_array()) {
+            for (const auto& item : input[index]["content"]) {
+                has_image = has_image || item.value("type", "") == "input_image";
+            }
+        }
+        Check(input[index].value("type", "") == "message" &&
+                  input[index].value("role", "") == "user" && has_image,
+              "tool images remain attached after the complete tool-output group");
+    }
+}
+
 void ResponsesTurnStateRedirect() {
     const auto body = Reply("responses", false);
     Server destination([&](Server::Connection& connection, size_t) {
@@ -610,6 +683,7 @@ int main(int argc, char** argv) {
         }
         ResponsesToolFollowUp("fixture-model", false);
         ResponsesToolFollowUp("relay/gpt-6.2-sol", true);
+        ResponsesToolImageOutputsStayTogether(image);
         ResponsesTurnStateRedirect();
         ResponsesSummaryRequests();
         for (const std::string ending : {"", "response.completed", "response.incomplete"}) {
